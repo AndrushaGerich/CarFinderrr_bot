@@ -16,6 +16,7 @@ import sys
 import time
 
 from . import config as C
+from .commands import handle_commands
 from .rules import match
 from .source_999 import fetch_ads
 from .state import State
@@ -32,22 +33,35 @@ def env_int(name, default):
 
 
 class ConsoleSender:
-    def send_text(self, text):
+    def __init__(self, updates=None):
+        self.updates = updates or []
+
+    def send_text(self, text, reply_markup=None):
         print("\n=== СООБЩЕНИЕ ===\n" + text)
+
+    def get_updates(self, offset):
+        return [u for u in self.updates if u["update_id"] >= offset]
+
+    @staticmethod
+    def pause():
+        pass
 
     def send_ad(self, ad, rule, price_drop_from=None):
         print("\n=== ОБЪЯВЛЕНИЕ ===\n" + build_message(ad, rule, price_drop_from) + "\n" + ad["url"])
 
 
-def summary_text(matched):
+def summary_text(matched, intro=True):
     by_rule = collections.Counter(rule for rule, _ in matched)
-    lines = [f"🤖 <b>Бот запущен.</b> Сейчас на 999.md подходит объявлений: <b>{len(matched)}</b>", ""]
+    head = "🤖 <b>Бот запущен.</b> Сейчас" if intro else "📊 Сейчас"
+    lines = [f"{head} на 999.md подходит объявлений: <b>{len(matched)}</b>", ""]
     for rule in C.RULES:
         if by_rule.get(rule):
             lines.append(f"{C.PLACE_EMOJI[rule.place]} {rule.name} — {by_rule[rule]}")
-    lines += ["", "Они отмечены как просмотренные. Дальше присылаю только <b>новые</b> объявления "
-                  "и <b>снижение цены</b>. Чтобы получить все текущие разом — запустите workflow "
-                  "вручную с режимом <code>send_all</code>."]
+    if intro:
+        lines += ["", "Они отмечены как просмотренные. Дальше присылаю только <b>новые</b> объявления "
+                      "и <b>снижение цены</b>."]
+    lines += ["", "Чтобы посмотреть, что есть сейчас, напишите марку или модель, например "
+                  "<code>Toyota</code> или <code>Auris</code> (ответ — в течение ~10 минут)."]
     return "\n".join(lines)
 
 
@@ -110,6 +124,10 @@ def run():
         matched.append((rule, ad))
     matched.sort(key=lambda x: (x[0].place, x[1]["price_eur"]))
     log.info("Подходит: %s; отсеяно: %s", len(matched), dict(rejected.most_common(8)))
+
+    # ---------- команды боту («Toyota», «Auris», «ещё»…)
+    chat_id = os.environ.get("TELEGRAM_CHAT_ID", "dry")
+    handle_commands(sender, state, matched, summary_text, chat_id)
 
     # ---------- первый запуск
     if not state.initialized and first_run == "summary" and mode != "send_all":

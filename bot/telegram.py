@@ -113,9 +113,20 @@ class Telegram:
             raise RuntimeError(f"Telegram {method}: {r.status_code} {data.get('description') or r.text[:200]}")
         raise RuntimeError(f"Telegram {method}: превышено число попыток")
 
-    def send_text(self, text):
-        return self._call("sendMessage", {"chat_id": self.chat_id, "text": text, "parse_mode": "HTML",
-                                          "disable_web_page_preview": True})
+    def send_text(self, text, reply_markup=None):
+        payload = {"chat_id": self.chat_id, "text": text, "parse_mode": "HTML",
+                   "disable_web_page_preview": True}
+        if reply_markup:
+            payload["reply_markup"] = reply_markup
+        return self._call("sendMessage", payload)
+
+    def get_updates(self, offset):
+        """Новые сообщения боту. offset подтверждает, что предыдущие обработаны."""
+        return self._call("getUpdates", {"offset": offset, "timeout": 0, "allowed_updates": ["message"]})
+
+    @staticmethod
+    def pause():
+        time.sleep(1.2)   # лимит Telegram: ~1 сообщение в секунду в чат
 
     def send_ad(self, ad, rule, price_drop_from=None):
         text = build_message(ad, rule, price_drop_from)
