@@ -7,6 +7,7 @@ from urllib.parse import quote
 import requests
 
 from . import config as C
+from .market import market_line
 
 log = logging.getLogger(__name__)
 API = "https://api.telegram.org/bot{token}/{method}"
@@ -41,6 +42,13 @@ def build_message(ad, rule, price_drop_from=None):
     elif ad.get("price_unit") == "UNIT_MDL":
         price += f" (≈, в объявлении {fmt_int(ad['price_raw'])} лей)"
     lines.append(price)
+    if ad.get("market"):
+        lines.append(market_line(ad["market"]))
+    start = ad.get("price_start")
+    if start and ad["price_eur"] < start <= ad["price_eur"] * 2:     # *2 — отсекаем опечатки продавца
+        times = ad.get("price_changes", 1)
+        lines.append(f"💸 Продавец уже снижал цену: {fmt_int(start)} → {fmt_int(ad['price_eur'])} €"
+                     + (f" ({times} раза)" if times > 1 else ""))
 
     if ad.get("mileage_unknown"):
         km = "<b>пробег не указан</b> — уточнить у продавца"
@@ -79,8 +87,15 @@ def build_message(ad, rule, price_drop_from=None):
     return text
 
 
-def build_keyboard(ad, redirect_url=None):
-    rows = [[{"text": "🔗 Открыть на 999", "url": ad["url"]}]]
+def fav_button(ad_id, is_fav):
+    return {"text": "★ В избранном" if is_fav else "⭐ В избранное", "callback_data": f"fav:{ad_id}"}
+
+
+def build_keyboard(ad, redirect_url=None, with_fav=False, is_fav=False):
+    first = [{"text": "🔗 Открыть на 999", "url": ad["url"]}]
+    if with_fav:                       # кнопка работает только на сервере (там бот слушает нажатия)
+        first.append(fav_button(ad["id"], is_fav))
+    rows = [first]
     phone = next(iter(ad.get("phones") or []), None)
     if phone:
         digits = "".join(ch for ch in str(phone) if ch.isdigit())
@@ -94,8 +109,10 @@ def build_keyboard(ad, redirect_url=None):
 
 
 class Telegram:
-    def __init__(self, token, chat_id, redirect_url=None):
+    def __init__(self, token, chat_id, redirect_url=None, with_fav=False):
         self.token, self.chat_id, self.redirect_url = token, chat_id, redirect_url
+        self.with_fav = with_fav
+        self.is_fav = lambda ad_id: False      # подменяется в daemon.py, чтобы кнопка показывала состояние
         self.session = requests.Session()
 
     def _call(self, method, payload, retries=4, timeout=30):
@@ -123,16 +140,23 @@ class Telegram:
     def get_updates(self, offset, wait=0):
         """Новые сообщения боту. offset подтверждает, что предыдущие обработаны.
         wait > 0 — «длинный опрос»: Telegram держит запрос до wait секунд, пока не придёт сообщение."""
-        return self._call("getUpdates", {"offset": offset, "timeout": wait, "allowed_updates": ["message"]},
+        return self._call("getUpdates", {"offset": offset, "timeout": wait, "allowed_updates": ["message", "callback_query"]},
                           timeout=wait + 15)
 
     @staticmethod
     def pause():
         time.sleep(1.2)   # лимит Telegram: ~1 сообщение в секунду в чат
 
+    def answer_callback(self, callback_id, text):
+        return self._call("answerCallbackQuery", {"callback_query_id": callback_id, "text": text})
+
+    def edit_keyboard(self, chat_id, message_id, markup):
+        return self._call("editMessageReplyMarkup", {"chat_id": chat_id, "message_id": message_id,
+                                                     "reply_markup": markup})
+
     def send_ad(self, ad, rule, price_drop_from=None):
         text = build_message(ad, rule, price_drop_from)
-        kb = build_keyboard(ad, self.redirect_url)
+        kb = build_keyboard(ad, self.redirect_url, self.with_fav, self.is_fav(ad["id"]))
         if ad.get("images"):
             try:
                 return self._call("sendPhoto", {"chat_id": self.chat_id,

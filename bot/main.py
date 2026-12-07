@@ -16,9 +16,10 @@ import sys
 import time
 
 from . import config as C
+from . import evening
 from .commands import handle_commands
 from .rules import match
-from .source_999 import fetch_ads
+from .source_999 import fetch_ads, fetch_states
 from .state import State
 from .telegram import Telegram, build_message
 
@@ -47,6 +48,12 @@ class ConsoleSender:
     @staticmethod
     def pause():
         pass
+
+    def answer_callback(self, callback_id, text):
+        print("\n=== ОТВЕТ НА КНОПКУ ===\n" + text)
+
+    def edit_keyboard(self, chat_id, message_id, markup):
+        print("\n=== КНОПКИ ОБНОВЛЕНЫ ===\n" + str(markup))
 
     def send_ad(self, ad, rule, price_drop_from=None):
         print("\n=== ОБЪЯВЛЕНИЕ ===\n" + build_message(ad, rule, price_drop_from) + "\n" + ad["url"])
@@ -95,8 +102,54 @@ def options():
     )
 
 
-def check_once(sender, state, opt, with_commands=True):
-    """Одна проверка 999.md. Возвращает (код выхода, список подходящих) — список нужен для команд."""
+def track_favorites_and_gone(sender, state, ads, matched):
+    """Избранное: любое снижение цены. Присланные и избранные: снято ли с продажи.
+    Пропавшее из выдачи проверяем по id (статус AD_STATE_REMOVED и т.п.), а не по одному отсутствию:
+    объявление могло просто сместиться между страницами или подняться в цене выше бюджета."""
+    by_id = {a["id"]: a for a in ads}
+    rules = {a["id"]: r for r, a in matched}
+    now = int(time.time())
+    # 1) снижение цены в избранном (объявление на месте)
+    for ad_id, fav in state.favs.items():
+        ad = by_id.get(ad_id)
+        if ad and fav.get("p") and ad["price_eur"] <= fav["p"] - 50 and rules.get(ad_id):
+            try:
+                sender.send_ad(ad, rules[ad_id], price_drop_from=fav["p"])
+                sender.pause()
+            except Exception:  # noqa: BLE001
+                log.exception("Не отправилось снижение цены в избранном %s", ad_id)
+            fav["p"] = ad["price_eur"]
+            state.remember(ad, name=rules[ad_id].name)       # чтобы обычная проверка не прислала то же ещё раз
+            state.day_stats(evening.today())["drops"] += 1
+    # 2) кого не видно в выдаче — проверить статус (не чаще раза в час на объявление)
+    tracked = {k for k, v in state.ads.items() if k != "_meta" and v.get("t") and not v.get("gone")}
+    tracked |= {k for k in state.favs if not state.ads.get(k, {}).get("gone")}
+    absent = [k for k in tracked if k not in by_id and now - state.ads.get(k, {}).get("chk", 0) > 3600]
+    if not absent:
+        return
+    for ad_id, (st, price) in fetch_states(absent).items():
+        rec = state.ads.setdefault(ad_id, {"t": 0})
+        rec["chk"] = now
+        fav = state.favs.get(ad_id)
+        if st == "AD_STATE_PUBLIC":
+            if fav and price and fav.get("p") and price <= fav["p"] - 50:
+                sender.send_text(f"📉 <b>Избранное: цена снижена</b> {fav.get('n', '')} {fav.get('y', '')}: "
+                                 f"{fav['p']:,.0f} → {price:,.0f} €\n{C.AD_URL.format(id=ad_id)}".replace(",", " "))
+                fav["p"] = price
+            if price:
+                rec["p"] = round(price)
+            continue
+        rec["gone"] = now
+        evening.record_gone(state, ad_id, rec)
+        if fav:
+            sender.send_text(f"❌ <b>Снято с продажи</b> (избранное): {fav.get('n', '')} {fav.get('y', '')}, "
+                             f"{(fav.get('p') or 0):,.0f} €\n{C.AD_URL.format(id=ad_id)}".replace(",", " "))
+        log.info("Снято с продажи: %s", ad_id)
+
+
+def check_once(sender, state, opt, with_commands=True, market=None):
+    """Одна проверка 999.md. Возвращает (код выхода, подходящие, все загруженные).
+    market — оценка рынка (bot.market.Market), если есть."""
     meta = state.ads.setdefault("_meta", {"fail": 0, "l": int(time.time())})  # служебная запись
 
     # ---------- загрузка
@@ -113,7 +166,7 @@ def check_once(sender, state, opt, with_commands=True):
             except Exception:  # noqa: BLE001
                 log.exception("и в Telegram тоже не отправилось")
         state.save()
-        return 0, None
+        return 0, None, None
     if meta.get("fail", 0) >= 3:
         sender.send_text("✅ Доступ к 999.md восстановлен, бот снова работает.")
     meta["fail"], meta["l"] = 0, int(time.time())
@@ -133,10 +186,15 @@ def check_once(sender, state, opt, with_commands=True):
         matched.append((rule, ad))
     matched.sort(key=lambda x: (x[0].place, x[1]["price_eur"]))
     log.info("Подходит: %s; отсеяно: %s", len(matched), dict(rejected.most_common(8)))
+    if market is None:                        # без отдельной рыночной выборки — оцениваем по текущей
+        from .market import Market
+        market = Market(ads)
+    for _, ad in matched:
+        ad["market"] = market.estimate(ad)
 
     # ---------- команды боту («Toyota», «Auris», «ещё»…)
     if with_commands:
-        handle_commands(sender, state, matched, summary_text, opt["chat_id"])
+        handle_commands(sender, state, make_ctx(state, matched, opt))
 
     # ---------- первый запуск
     if not state.initialized and opt["first_run"] == "summary" and opt["mode"] != "send_all":
@@ -146,7 +204,13 @@ def check_once(sender, state, opt, with_commands=True):
         state.initialized = True
         state.save()
         log.info("Первый запуск: отправлена сводка, %s объявлений отмечены", len(matched))
-        return 0, matched
+        return 0, matched, ads
+
+    # ---------- избранное и снятые с продажи
+    try:
+        track_favorites_and_gone(sender, state, ads, matched)
+    except Exception:  # noqa: BLE001
+        log.exception("Ошибка при проверке избранного/снятых")
 
     # ---------- рассылка
     sent, errors = 0, 0
@@ -175,7 +239,9 @@ def check_once(sender, state, opt, with_commands=True):
                 log.error("Telegram отклоняет все сообщения — проверьте TELEGRAM_BOT_TOKEN и TELEGRAM_CHAT_ID")
                 break
             continue
-        state.remember(ad)
+        state.remember(ad, name=rule.name)
+        stats = state.day_stats(evening.today())
+        stats["drops" if drop_from else "new"] += 1
         sent += 1
         sender.pause()                                     # лимит Telegram: ~1 сообщение в секунду в чат
 
@@ -187,7 +253,12 @@ def check_once(sender, state, opt, with_commands=True):
     state.ads.setdefault("_meta", meta)
     state.save()
     log.info("Отправлено: %s, ошибок: %s", sent, errors)
-    return (1 if errors and not sent else 0), matched   # если ничего не ушло — запуск будет красным
+    return (1 if errors and not sent else 0), matched, ads   # если ничего не ушло — запуск будет красным
+
+
+def make_ctx(state, matched, opt):
+    return {"matched": matched, "chat_id": opt["chat_id"], "summary_text": summary_text,
+            "evening_text": lambda: evening.evening_text(state, matched)}
 
 
 def run():
@@ -196,7 +267,7 @@ def run():
     sender = make_sender(opt["dry"])
     if sender is None:
         return 2
-    code, _ = check_once(sender, State(), opt)
+    code, _, _ = check_once(sender, State(), opt)
     return code
 
 

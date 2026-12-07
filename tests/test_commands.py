@@ -36,7 +36,8 @@ def test_handle_pages(tmp_path, capsys):
     upd = lambda n, t: {"update_id": n, "message": {"chat": {"id": 42}, "text": t}}
     sender = ConsoleSender([upd(1, "/start"), upd(2, "Auris"), upd(3, "ещё"), upd(4, "ещё"),
                             {"update_id": 5, "message": {"chat": {"id": 7}, "text": "Auris"}}])
-    n = handle_commands(sender, st, matched, summary_text, "42")
+    ctx = {"matched": matched, "chat_id": "42", "summary_text": summary_text, "evening_text": lambda: "итоги"}
+    n = handle_commands(sender, st, ctx)
     out = capsys.readouterr().out
     assert n == PAGE + 5                       # 25 + 5, чужой чат проигнорирован
     assert "найдено 30" in out and "больше ничего нет" in out

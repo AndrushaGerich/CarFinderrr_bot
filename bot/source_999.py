@@ -11,8 +11,11 @@ log = logging.getLogger(__name__)
 _FIELDS = " ".join(f"{name}: feature(id: {fid}) {{ value }}" for name, fid in C.F.items())
 SEARCH_QUERY = (
     "query SearchAds($input: Ads_SearchInput!) { searchAds(input: $input) { count ads { id title "
+    "priceHistory { count history { priceValue priceCurrency } } "
     + _FIELDS + " } } }"
 )
+STATE_QUERY = ("query AdState($input: AdvertInput!) { advert(input: $input) { id state "
+               "price: feature(id: 2) { value } } }")
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -24,13 +27,14 @@ HEADERS = {
 }
 
 
-def build_filters():
-    """Серверный фильтр: грубо отсекает лишнее, точная проверка — в rules.py."""
+def build_filters(max_price=None):
+    """Серверный фильтр: грубо отсекает лишнее, точная проверка — в rules.py.
+    max_price — потолок цены; для оценки рынка берём выше бюджета."""
     min_year = min([C.MIN_YEAR_DEFAULT] + [v.years[0] for r in C.RULES for v in r.variants])
     return [
         {"filterId": 16, "features": [{"featureId": C.F["offer_type"], "optionIds": [C.OFFER_SELL]}]},
         {"filterId": 1, "features": [{"featureId": C.F["model"], "optionIds": C.ALL_MODEL_IDS}]},
-        {"filterId": 9441, "features": [{"featureId": C.F["price"], "range": {"max": C.MAX_PRICE_EUR},
+        {"filterId": 9441, "features": [{"featureId": C.F["price"], "range": {"max": max_price or C.MAX_PRICE_EUR},
                                          "unit": "UNIT_EUR"}]},
         {"filterId": 7, "features": [{"featureId": C.F["year"], "range": {"min": min_year}}]},
         {"filterId": 1081, "features": [{"featureId": C.F["mileage"], "range": {"max": C.MAX_MILEAGE_KM},
@@ -56,10 +60,10 @@ def _post(session, payload, retries=3):
             time.sleep(5 * attempt)
 
 
-def fetch_ads(page_size=100, max_pages=30):
+def fetch_ads(page_size=100, max_pages=30, max_price=None):
     """Возвращает список объявлений в «плоском» виде (см. flatten)."""
     session = requests.Session()
-    filters = build_filters()
+    filters = build_filters(max_price)
     ads, skip, total = [], 0, None
     for _ in range(max_pages):
         payload = {
@@ -150,4 +154,31 @@ def flatten(raw):
     ad["phones"] = phones.get("phone_numbers", []) if isinstance(phones, dict) else []
     ad["images"] = _v(raw, "images") or []
     ad["url"] = C.AD_URL.format(id=ad["id"])
+    # история цены: 999 отдаёт от новой к старой; берём первую (стартовую) цену
+    hist = ((raw.get("priceHistory") or {}).get("history")) or []
+    prices = [price_eur({"value": h.get("priceValue"), "unit": h.get("priceCurrency")}) for h in hist]
+    prices = [p for p in prices if p]
+    ad["price_start"] = prices[-1] if prices else None
+    ad["price_changes"] = max(0, len(prices) - 1)
     return ad
+
+
+def fetch_states(ids, limit=40):
+    """Статус объявлений по id: {id: (state, цена €)}. state: AD_STATE_PUBLIC, AD_STATE_REMOVED…
+    Нужен, чтобы отличить «снято с продажи» от «просто не попало в выдачу»."""
+    session, out = requests.Session(), {}
+    for ad_id in list(ids)[:limit]:
+        try:
+            data = _post(session, {"operationName": "AdState", "query": STATE_QUERY,
+                                   "variables": {"input": {"id": str(ad_id)}}}, retries=2)
+        except Exception as e:  # noqa: BLE001
+            log.warning("Статус %s не получен: %s", ad_id, e)
+            continue
+        adv = data.get("advert")
+        if adv is None:
+            out[str(ad_id)] = ("AD_STATE_REMOVED", None)
+            continue
+        price = price_eur(((adv.get("price") or {}).get("value")) or {})
+        out[str(ad_id)] = (adv.get("state"), price)
+        time.sleep(0.2)
+    return out
