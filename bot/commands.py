@@ -54,13 +54,16 @@ MODELS = {
     "passat_us": ("Volkswagen", ["passat", "пассат"]),
     "cx5": ("Mazda", ["cx-5", "cx5", "сх5", "сх-5"]),
 }
+HIDE_WORDS = {"скрыть кнопки", "скрыть", "hide"}
+MENU_WORDS = {"menu", "меню", "кнопки"}
 MORE_WORDS = {"ещё", "еще", "more", "дальше", "далее"}
 ALL_WORDS = {"все", "всё", "all", "список", "сводка"}
 
 def help_text():
     text = ("Напишите <b>марку</b> или <b>модель</b> — пришлю всё подходящее, что сейчас есть на 999.md.\n"
             "Например: <code>Toyota</code>, <code>Auris</code>, <code>Фьюжн</code>, <code>Lexus CT</code>.\n"
-            "<code>ещё</code> — следующая порция, <code>сводка</code> — сколько чего есть.")
+            "<code>ещё</code> — следующая порция, <code>сводка</code> — сколько чего есть.\n"
+            "/menu — показать кнопки с марками, «Скрыть кнопки» — убрать их.")
     if not os.environ.get("BOT_SERVER"):          # на GitHub Actions ответ не мгновенный
         text += "\n\n⏱ Бот проверяет сообщения раз в ~10 минут, ответ придёт с такой задержкой."
     return text
@@ -94,9 +97,9 @@ def parse_query(text):
 
 def brand_keyboard():
     names = list(BRANDS)
-    rows = [names[i:i + 3] for i in range(0, len(names), 3)] + [["Сводка", "Ещё"]]
+    rows = [names[i:i + 3] for i in range(0, len(names), 3)] + [["Сводка", "Ещё", "Скрыть кнопки"]]
     return {"keyboard": [[{"text": n} for n in row] for row in rows], "resize_keyboard": True,
-            "is_persistent": True}
+            "is_persistent": False}
 
 
 def handle_commands(sender, state, matched, summary_text, allowed_chat, updates=None):
@@ -120,6 +123,12 @@ def handle_commands(sender, state, matched, summary_text, allowed_chat, updates=
         low = text.lower().lstrip("/")
         if low in ("start", "help", "помощь"):
             sender.send_text(help_text(), reply_markup=brand_keyboard())
+            continue
+        if low in HIDE_WORDS:
+            sender.send_text("Кнопки скрыты. Вернуть — /menu", reply_markup={"remove_keyboard": True})
+            continue
+        if low in MENU_WORDS:
+            sender.send_text("Выберите марку:", reply_markup=brand_keyboard())
             continue
         if low in ALL_WORDS:
             sender.send_text(summary_text(matched, intro=False))
