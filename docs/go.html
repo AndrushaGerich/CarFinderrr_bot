@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Переход…</title>
+<style>
+  body { font-family: system-ui, sans-serif; display: flex; min-height: 100vh; align-items: center;
+         justify-content: center; margin: 0; background: #f6f6f8; }
+  .box { text-align: center; padding: 24px; }
+  a { display: block; margin: 12px auto; padding: 14px 20px; border-radius: 12px; color: #fff;
+      text-decoration: none; font-size: 18px; max-width: 260px; }
+  .viber { background: #7360f2; } .tel { background: #2e9b4f; }
+  p { color: #555; }
+</style>
+</head>
+<body>
+<div class="box">
+  <p id="msg">Открываю…</p>
+  <a id="viber" class="viber" href="#">Написать в Viber</a>
+  <a id="tel" class="tel" href="#">Позвонить</a>
+</div>
+<script>
+  // Telegram не разрешает в кнопках ссылки viber:// и tel:, поэтому бот ведёт сюда, а страница открывает приложение.
+  var q = new URLSearchParams(location.search);
+  var n = (q.get("n") || "").replace(/\D/g, "");
+  var to = q.get("to");
+  var viber = "viber://chat?number=%2B" + n;
+  var tel = "tel:+" + n;
+  document.getElementById("viber").href = viber;
+  document.getElementById("tel").href = tel;
+  if (!n) { document.getElementById("msg").textContent = "Нет номера"; }
+  else {
+    document.getElementById("msg").textContent = "+" + n;
+    if (to === "viber") location.href = viber;
+    if (to === "tel") location.href = tel;
+  }
+</script>
+</body>
+</html>

@@ -1,0 +1,158 @@
+"""Одна проверка 999.md: найти подходящие объявления и прислать новые в Telegram.
+
+Переменные окружения:
+  TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID — обязательны (кроме DRY_RUN=1)
+  REDIRECT_URL   — адрес страницы go.html (GitHub Pages) для кнопок Viber и «Позвонить»; можно не задавать
+  MODE           — normal (по умолчанию) | send_all (прислать все текущие подходящие, например для обзора рынка)
+  FIRST_RUN      — summary (по умолчанию: при первом запуске только сводка) | send (прислать все сразу)
+  MAX_PER_RUN    — сколько объявлений максимум за один запуск (по умолчанию 40, остальные — в следующий раз)
+  MIN_PRICE_DROP — на сколько евро должна упасть цена, чтобы прислать повторно (по умолчанию 200)
+  DRY_RUN=1      — ничего не отправлять, напечатать в консоль
+"""
+import collections
+import logging
+import os
+import sys
+import time
+
+from . import config as C
+from .rules import match
+from .source_999 import fetch_ads
+from .state import State
+from .telegram import Telegram, build_message
+
+log = logging.getLogger("bot")
+
+
+def env_int(name, default):
+    try:
+        return int(os.environ.get(name, default))
+    except ValueError:
+        return default
+
+
+class ConsoleSender:
+    def send_text(self, text):
+        print("\n=== СООБЩЕНИЕ ===\n" + text)
+
+    def send_ad(self, ad, rule, price_drop_from=None):
+        print("\n=== ОБЪЯВЛЕНИЕ ===\n" + build_message(ad, rule, price_drop_from) + "\n" + ad["url"])
+
+
+def summary_text(matched):
+    by_rule = collections.Counter(rule for rule, _ in matched)
+    lines = [f"🤖 <b>Бот запущен.</b> Сейчас на 999.md подходит объявлений: <b>{len(matched)}</b>", ""]
+    for rule in C.RULES:
+        if by_rule.get(rule):
+            lines.append(f"{C.PLACE_EMOJI[rule.place]} {rule.name} — {by_rule[rule]}")
+    lines += ["", "Они отмечены как просмотренные. Дальше присылаю только <b>новые</b> объявления "
+                  "и <b>снижение цены</b>. Чтобы получить все текущие разом — запустите workflow "
+                  "вручную с режимом <code>send_all</code>."]
+    return "\n".join(lines)
+
+
+def run():
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    dry = os.environ.get("DRY_RUN") == "1"
+    mode = os.environ.get("MODE", "normal").strip() or "normal"
+    first_run = os.environ.get("FIRST_RUN", "summary").strip() or "summary"
+    max_per_run = env_int("MAX_PER_RUN", 40)
+    min_drop = env_int("MIN_PRICE_DROP", 200)
+
+    if dry:
+        sender = ConsoleSender()
+    else:
+        token, chat = os.environ.get("TELEGRAM_BOT_TOKEN"), os.environ.get("TELEGRAM_CHAT_ID")
+        if not token or not chat:
+            log.error("Не заданы TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID")
+            return 2
+        sender = Telegram(token, chat, os.environ.get("REDIRECT_URL") or None)
+
+    state = State()
+    meta = state.ads.setdefault("_meta", {"fail": 0, "l": int(time.time())})  # служебная запись
+
+    # ---------- загрузка
+    try:
+        ads = fetch_ads()
+    except Exception as e:  # noqa: BLE001
+        meta["fail"] = meta.get("fail", 0) + 1
+        meta["l"] = int(time.time())
+        log.error("Не удалось загрузить 999.md (%s подряд): %s", meta["fail"], e)
+        if meta["fail"] == 3 or (meta["fail"] > 3 and meta["fail"] % 36 == 0):
+            try:
+                sender.send_text(f"⚠️ Бот не может загрузить 999.md уже {meta['fail']} раз подряд.\n"
+                                 f"<code>{str(e)[:300]}</code>")
+            except Exception:  # noqa: BLE001
+                log.exception("и в Telegram тоже не отправилось")
+        state.save()
+        return 0
+    if meta.get("fail", 0) >= 3:
+        sender.send_text("✅ Доступ к 999.md восстановлен, бот снова работает.")
+    meta["fail"], meta["l"] = 0, int(time.time())
+
+    # ---------- фильтр
+    matched, rejected = [], collections.Counter()
+    seen_sigs = set()
+    for ad in ads:
+        rule, reason = match(ad)
+        if reason:
+            rejected[reason.split(" (")[0]] += 1
+            continue
+        sig = State.signature(ad)
+        if sig in seen_sigs:          # та же машина повторно в выдаче
+            continue
+        seen_sigs.add(sig)
+        matched.append((rule, ad))
+    matched.sort(key=lambda x: (x[0].place, x[1]["price_eur"]))
+    log.info("Подходит: %s; отсеяно: %s", len(matched), dict(rejected.most_common(8)))
+
+    # ---------- первый запуск
+    if not state.initialized and first_run == "summary" and mode != "send_all":
+        for _, ad in matched:
+            state.remember(ad, sent=False)
+        sender.send_text(summary_text(matched))
+        state.initialized = True
+        state.save()
+        log.info("Первый запуск: отправлена сводка, %s объявлений отмечены", len(matched))
+        return 0
+
+    # ---------- рассылка
+    sent = 0
+    for rule, ad in matched:
+        rec = state.known(ad)
+        drop_from = None
+        if mode == "send_all":
+            pass
+        elif rec is None:
+            pass                                           # новое объявление
+        elif rec.get("p") and rec["p"] - ad["price_eur"] >= min_drop:
+            drop_from = rec["p"]                           # цена снизилась
+        else:
+            if ad["price_eur"] > (rec.get("p") or 0):
+                state.remember(ad, sent=False)             # цена выросла — просто запоминаем
+            state.touch(ad["id"])
+            continue
+        if sent >= max_per_run:
+            continue                                       # остальные — в следующий запуск
+        try:
+            sender.send_ad(ad, rule, drop_from)
+        except Exception:  # noqa: BLE001
+            log.exception("Не отправилось объявление %s", ad["id"])
+            continue
+        state.remember(ad)
+        sent += 1
+        time.sleep(1.2 if not dry else 0)                  # лимит Telegram: ~1 сообщение в секунду в чат
+
+    left = sum(1 for _, ad in matched if state.known(ad) is None)
+    if left:
+        log.info("Ещё %s новых объявлений будут отправлены в следующий запуск", left)
+    state.initialized = True
+    state.prune()
+    state.ads.setdefault("_meta", meta)
+    state.save()
+    log.info("Отправлено: %s", sent)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(run())
