@@ -66,6 +66,11 @@ def run():
         if not token or not chat:
             log.error("Не заданы TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID")
             return 2
+        if chat.strip().lstrip("-") == token.split(":")[0]:
+            log.error("TELEGRAM_CHAT_ID совпадает с id самого бота (число до двоеточия в токене). "
+                      "Нужен ВАШ chat_id: напишите боту /start и откройте "
+                      "https://api.telegram.org/bot<ТОКЕН>/getUpdates — число в \"chat\":{\"id\": ...}")
+            return 2
         sender = Telegram(token, chat, os.environ.get("REDIRECT_URL") or None)
 
     state = State()
@@ -117,7 +122,7 @@ def run():
         return 0
 
     # ---------- рассылка
-    sent = 0
+    sent, errors = 0, 0
     for rule, ad in matched:
         rec = state.known(ad)
         drop_from = None
@@ -138,6 +143,10 @@ def run():
             sender.send_ad(ad, rule, drop_from)
         except Exception:  # noqa: BLE001
             log.exception("Не отправилось объявление %s", ad["id"])
+            errors += 1
+            if errors >= 3 and sent == 0:
+                log.error("Telegram отклоняет все сообщения — проверьте TELEGRAM_BOT_TOKEN и TELEGRAM_CHAT_ID")
+                break
             continue
         state.remember(ad)
         sent += 1
@@ -150,8 +159,8 @@ def run():
     state.prune()
     state.ads.setdefault("_meta", meta)
     state.save()
-    log.info("Отправлено: %s", sent)
-    return 0
+    log.info("Отправлено: %s, ошибок: %s", sent, errors)
+    return 1 if errors and not sent else 0   # если ничего не ушло — запуск будет красным
 
 
 if __name__ == "__main__":
