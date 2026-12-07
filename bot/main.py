@@ -39,7 +39,9 @@ class ConsoleSender:
     def send_text(self, text, reply_markup=None):
         print("\n=== СООБЩЕНИЕ ===\n" + text)
 
-    def get_updates(self, offset):
+    def get_updates(self, offset, wait=0):
+        if wait:
+            time.sleep(min(wait, 1))      # без Telegram — просто не крутиться вхолостую
         return [u for u in self.updates if u["update_id"] >= offset]
 
     @staticmethod
@@ -60,34 +62,41 @@ def summary_text(matched, intro=True):
     if intro:
         lines += ["", "Они отмечены как просмотренные. Дальше присылаю только <b>новые</b> объявления "
                       "и <b>снижение цены</b>."]
+    delay = "" if os.environ.get("BOT_SERVER") else " (ответ — в течение ~10 минут)"
     lines += ["", "Чтобы посмотреть, что есть сейчас, напишите марку или модель, например "
-                  "<code>Toyota</code> или <code>Auris</code> (ответ — в течение ~10 минут)."]
+                  f"<code>Toyota</code> или <code>Auris</code>{delay}."]
     return "\n".join(lines)
 
 
-def run():
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    dry = os.environ.get("DRY_RUN") == "1"
-    mode = os.environ.get("MODE", "normal").strip() or "normal"
-    first_run = os.environ.get("FIRST_RUN", "summary").strip() or "summary"
-    max_per_run = env_int("MAX_PER_RUN", 40)
-    min_drop = env_int("MIN_PRICE_DROP", 200)
-
+def make_sender(dry):
+    """Telegram-отправитель или None, если настройки неверные."""
     if dry:
-        sender = ConsoleSender()
-    else:
-        token, chat = os.environ.get("TELEGRAM_BOT_TOKEN"), os.environ.get("TELEGRAM_CHAT_ID")
-        if not token or not chat:
-            log.error("Не заданы TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID")
-            return 2
-        if chat.strip().lstrip("-") == token.split(":")[0]:
-            log.error("TELEGRAM_CHAT_ID совпадает с id самого бота (число до двоеточия в токене). "
-                      "Нужен ВАШ chat_id: напишите боту /start и откройте "
-                      "https://api.telegram.org/bot<ТОКЕН>/getUpdates — число в \"chat\":{\"id\": ...}")
-            return 2
-        sender = Telegram(token, chat, os.environ.get("REDIRECT_URL") or None)
+        return ConsoleSender()
+    token, chat = os.environ.get("TELEGRAM_BOT_TOKEN"), os.environ.get("TELEGRAM_CHAT_ID")
+    if not token or not chat:
+        log.error("Не заданы TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID")
+        return None
+    if chat.strip().lstrip("-") == token.split(":")[0]:
+        log.error("TELEGRAM_CHAT_ID совпадает с id самого бота (число до двоеточия в токене). "
+                  "Нужен ВАШ chat_id: напишите боту /start и откройте "
+                  "https://api.telegram.org/bot<ТОКЕН>/getUpdates — число в \"chat\":{\"id\": ...}")
+        return None
+    return Telegram(token, chat, os.environ.get("REDIRECT_URL") or None)
 
-    state = State()
+
+def options():
+    return dict(
+        dry=os.environ.get("DRY_RUN") == "1",
+        mode=os.environ.get("MODE", "normal").strip() or "normal",
+        first_run=os.environ.get("FIRST_RUN", "summary").strip() or "summary",
+        max_per_run=env_int("MAX_PER_RUN", 40),
+        min_drop=env_int("MIN_PRICE_DROP", 200),
+        chat_id=os.environ.get("TELEGRAM_CHAT_ID", "dry"),
+    )
+
+
+def check_once(sender, state, opt, with_commands=True):
+    """Одна проверка 999.md. Возвращает (код выхода, список подходящих) — список нужен для команд."""
     meta = state.ads.setdefault("_meta", {"fail": 0, "l": int(time.time())})  # служебная запись
 
     # ---------- загрузка
@@ -104,7 +113,7 @@ def run():
             except Exception:  # noqa: BLE001
                 log.exception("и в Telegram тоже не отправилось")
         state.save()
-        return 0
+        return 0, None
     if meta.get("fail", 0) >= 3:
         sender.send_text("✅ Доступ к 999.md восстановлен, бот снова работает.")
     meta["fail"], meta["l"] = 0, int(time.time())
@@ -126,37 +135,37 @@ def run():
     log.info("Подходит: %s; отсеяно: %s", len(matched), dict(rejected.most_common(8)))
 
     # ---------- команды боту («Toyota», «Auris», «ещё»…)
-    chat_id = os.environ.get("TELEGRAM_CHAT_ID", "dry")
-    handle_commands(sender, state, matched, summary_text, chat_id)
+    if with_commands:
+        handle_commands(sender, state, matched, summary_text, opt["chat_id"])
 
     # ---------- первый запуск
-    if not state.initialized and first_run == "summary" and mode != "send_all":
+    if not state.initialized and opt["first_run"] == "summary" and opt["mode"] != "send_all":
         for _, ad in matched:
             state.remember(ad, sent=False)
         sender.send_text(summary_text(matched))
         state.initialized = True
         state.save()
         log.info("Первый запуск: отправлена сводка, %s объявлений отмечены", len(matched))
-        return 0
+        return 0, matched
 
     # ---------- рассылка
     sent, errors = 0, 0
     for rule, ad in matched:
         rec = state.known(ad)
         drop_from = None
-        if mode == "send_all":
+        if opt["mode"] == "send_all":
             pass
         elif rec is None:
             pass                                           # новое объявление
-        elif rec.get("p") and rec["p"] - ad["price_eur"] >= min_drop:
+        elif rec.get("p") and rec["p"] - ad["price_eur"] >= opt["min_drop"]:
             drop_from = rec["p"]                           # цена снизилась
         else:
             if ad["price_eur"] > (rec.get("p") or 0):
                 state.remember(ad, sent=False)             # цена выросла — просто запоминаем
             state.touch(ad["id"])
             continue
-        if sent >= max_per_run:
-            continue                                       # остальные — в следующий запуск
+        if sent >= opt["max_per_run"]:
+            continue                                       # остальные — в следующий раз
         try:
             sender.send_ad(ad, rule, drop_from)
         except Exception:  # noqa: BLE001
@@ -168,17 +177,27 @@ def run():
             continue
         state.remember(ad)
         sent += 1
-        time.sleep(1.2 if not dry else 0)                  # лимит Telegram: ~1 сообщение в секунду в чат
+        sender.pause()                                     # лимит Telegram: ~1 сообщение в секунду в чат
 
     left = sum(1 for _, ad in matched if state.known(ad) is None)
     if left:
-        log.info("Ещё %s новых объявлений будут отправлены в следующий запуск", left)
+        log.info("Ещё %s новых объявлений будут отправлены в следующий раз", left)
     state.initialized = True
     state.prune()
     state.ads.setdefault("_meta", meta)
     state.save()
     log.info("Отправлено: %s, ошибок: %s", sent, errors)
-    return 1 if errors and not sent else 0   # если ничего не ушло — запуск будет красным
+    return (1 if errors and not sent else 0), matched   # если ничего не ушло — запуск будет красным
+
+
+def run():
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    opt = options()
+    sender = make_sender(opt["dry"])
+    if sender is None:
+        return 2
+    code, _ = check_once(sender, State(), opt)
+    return code
 
 
 if __name__ == "__main__":

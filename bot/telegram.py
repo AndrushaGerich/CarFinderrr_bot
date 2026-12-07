@@ -98,10 +98,10 @@ class Telegram:
         self.token, self.chat_id, self.redirect_url = token, chat_id, redirect_url
         self.session = requests.Session()
 
-    def _call(self, method, payload, retries=4):
+    def _call(self, method, payload, retries=4, timeout=30):
         url = API.format(token=self.token, method=method)
         for attempt in range(retries):
-            r = self.session.post(url, json=payload, timeout=30)
+            r = self.session.post(url, json=payload, timeout=timeout)
             data = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
             if data.get("ok"):
                 return data["result"]
@@ -120,9 +120,11 @@ class Telegram:
             payload["reply_markup"] = reply_markup
         return self._call("sendMessage", payload)
 
-    def get_updates(self, offset):
-        """Новые сообщения боту. offset подтверждает, что предыдущие обработаны."""
-        return self._call("getUpdates", {"offset": offset, "timeout": 0, "allowed_updates": ["message"]})
+    def get_updates(self, offset, wait=0):
+        """Новые сообщения боту. offset подтверждает, что предыдущие обработаны.
+        wait > 0 — «длинный опрос»: Telegram держит запрос до wait секунд, пока не придёт сообщение."""
+        return self._call("getUpdates", {"offset": offset, "timeout": wait, "allowed_updates": ["message"]},
+                          timeout=wait + 15)
 
     @staticmethod
     def pause():

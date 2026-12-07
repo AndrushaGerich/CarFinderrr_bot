@@ -4,6 +4,7 @@
 по расписанию (раз в ~10 минут) — ответ приходит с такой задержкой.
 """
 import logging
+import os
 import re
 
 from . import config as C
@@ -56,10 +57,13 @@ MODELS = {
 MORE_WORDS = {"ещё", "еще", "more", "дальше", "далее"}
 ALL_WORDS = {"все", "всё", "all", "список", "сводка"}
 
-HELP = ("Напишите <b>марку</b> или <b>модель</b> — пришлю всё подходящее, что сейчас есть на 999.md.\n"
-        "Например: <code>Toyota</code>, <code>Auris</code>, <code>Фьюжн</code>, <code>Lexus CT</code>.\n"
-        "<code>ещё</code> — следующая порция, <code>сводка</code> — сколько чего есть.\n\n"
-        "⏱ Бот проверяет сообщения раз в ~10 минут, ответ придёт с такой задержкой.")
+def help_text():
+    text = ("Напишите <b>марку</b> или <b>модель</b> — пришлю всё подходящее, что сейчас есть на 999.md.\n"
+            "Например: <code>Toyota</code>, <code>Auris</code>, <code>Фьюжн</code>, <code>Lexus CT</code>.\n"
+            "<code>ещё</code> — следующая порция, <code>сводка</code> — сколько чего есть.")
+    if not os.environ.get("BOT_SERVER"):          # на GitHub Actions ответ не мгновенный
+        text += "\n\n⏱ Бот проверяет сообщения раз в ~10 минут, ответ придёт с такой задержкой."
+    return text
 
 
 def _rules_by_brand(brand):
@@ -95,14 +99,16 @@ def brand_keyboard():
             "is_persistent": True}
 
 
-def handle_commands(sender, state, matched, summary_text, allowed_chat):
-    """Читает новые сообщения боту и отвечает. Возвращает число отправленных объявлений."""
+def handle_commands(sender, state, matched, summary_text, allowed_chat, updates=None):
+    """Отвечает на новые сообщения боту. Возвращает число отправленных объявлений.
+    updates=None — прочитать самому (GitHub Actions); на сервере их передаёт daemon.py."""
     meta = state.ads.setdefault("_meta", {})
-    try:
-        updates = sender.get_updates(meta.get("upd", 0) + 1)
-    except Exception as e:  # noqa: BLE001
-        log.warning("Не удалось прочитать сообщения боту: %s", e)
-        return 0
+    if updates is None:
+        try:
+            updates = sender.get_updates(meta.get("upd", 0) + 1)
+        except Exception as e:  # noqa: BLE001
+            log.warning("Не удалось прочитать сообщения боту: %s", e)
+            return 0
     sent = 0
     for upd in updates:
         meta["upd"] = max(meta.get("upd", 0), upd["update_id"])
@@ -113,7 +119,7 @@ def handle_commands(sender, state, matched, summary_text, allowed_chat):
         log.info("Команда: %s", text)
         low = text.lower().lstrip("/")
         if low in ("start", "help", "помощь"):
-            sender.send_text(HELP, reply_markup=brand_keyboard())
+            sender.send_text(help_text(), reply_markup=brand_keyboard())
             continue
         if low in ALL_WORDS:
             sender.send_text(summary_text(matched, intro=False))
@@ -128,7 +134,7 @@ def handle_commands(sender, state, matched, summary_text, allowed_chat):
         else:
             rules = parse_query(text)
             if not rules:
-                sender.send_text("Не понял марку или модель 🤔\n\n" + HELP, reply_markup=brand_keyboard())
+                sender.send_text("Не понял марку или модель 🤔\n\n" + help_text(), reply_markup=brand_keyboard())
                 continue
             offset, label = 0, text
         keys = {r.key for r in rules}
