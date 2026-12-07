@@ -74,10 +74,8 @@ class Rule:
     transmissions: frozenset = AUTO_OR_CVT
     drive: Optional[int] = None                # только этот привод
     body: Optional[int] = None                 # только этот кузов
-    reject_origin: frozenset = frozenset()     # происхождение, которое не подходит
     reject_text: Optional[str] = None          # regex: если найдено в тексте — отсев
-    six_speed_before: Optional[int] = None     # до этого года нужен явный 6-ст. автомат в тексте
-    extra_reject: tuple = ()                   # [(fuel|None, engine|None, (y1,y2), origin|None)] — точечные запреты
+    six_speed_before: Optional[int] = None     # до этого года: если 6-ст. автомат не указан — пометка «уточнить»
     notes: str = ""                            # «на что обратить внимание»
     check: str = ""                            # что уточнить у продавца
 
@@ -142,9 +140,9 @@ RULES: tuple = (
          transmissions=HYBRID_TR,
          notes="Масло в вариаторе у 2.4"),
     Rule("jetta_us", 2, "VW Jetta (США)", (75,), (V(2016, 2018, [P], [1.4]),),
-         reject_origin=frozenset({ORIGIN_EU}), reject_text=DSG_RE,
+         reject_text=DSG_RE,
          notes="Утечки охлаждающей жидкости (помпа, термостат), история по VIN",
-         check="Коробка — классический 6-ст. автомат, не DSG"),
+         check="Коробка — классический 6-ст. автомат, не DSG (у европейских Jetta часто DSG)"),
     Rule("chr", 2, "Toyota C-HR", (22240,), (V(2017, None, HX, [1.8]), V(2017, None, [P], [2.0])),
          transmissions=HYBRID_TR,
          notes="Батарея у гибрида, масло в вариаторе. Гибрид вписывается в бюджет на пределе"),
@@ -161,9 +159,8 @@ RULES: tuple = (
          check="Коробка — классический автомат, не DSG"),
     Rule("rio_solaris_accent", 3, "Kia Rio / Hyundai Solaris / Accent", (131, 12585, 227),
          (V(2010, None, [P], [1.4, 1.6]),), reject_text=GDI_RE, six_speed_before=2017,
-         extra_reject=((None, 1.6, (2012, 2017), ORIGIN_USA),),   # американский Rio/Accent 1.6 GDI
          notes="Эндоскопия цилиндров (задиры), катализатор. Лучше 2017+",
-         check="6-ст. автомат, не 4-ст."),
+         check="Мотор MPI, не GDI (у американских Rio/Accent 2012–2017 1.6 — GDI)"),
     Rule("elantra_us", 3, "Hyundai Elantra (США, AD)", (304,), (V(2016, 2020, [P], [2.0]),),
          reject_text=GDI_RE,
          notes="Эндоскопия цилиндров, катализатор; у версий с ключом нет иммобилайзера"),
@@ -178,7 +175,7 @@ RULES: tuple = (
          notes="Только 1.6 MPI + 6-ст. автомат (~8 л)",
          check="Коробка — классический автомат, не DSG"),
     Rule("passat_us", 3, "VW Passat (США)", (117,), (V(2014, None, [P], [1.8]),),
-         reject_origin=frozenset({ORIGIN_EU}), reject_text=DSG_RE,
+         reject_text=DSG_RE,
          notes="1.8 TSI + 6-ст. автомат (7,5–8 л)",
          check="Американская версия с классическим автоматом, не европейский B7 с DSG"),
     Rule("cx5", 3, "Mazda CX-5", (12498,), (V(2012, None, [P], [2.0]),), drive=DRIVE_FWD,

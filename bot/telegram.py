@@ -58,7 +58,10 @@ def build_message(ad, rule, price_drop_from=None):
         km += f" <i>({e(ad['mileage_note'])})</i>"
     lines.append(f"📅 {ad['year']} · 🛣 {km}")
 
-    tech = [f"{ad['engine']} л" + (" <i>(из текста)</i>" if ad.get("engine_from_text") else "")]
+    if ad.get("engine") is None:
+        tech = ["<b>объём не указан</b>"]
+    else:
+        tech = [f"{ad['engine']} л" + (" <i>(из текста)</i>" if ad.get("engine_from_text") else "")]
     for k in ("fuel", "transmission", "drive", "body"):
         if ad.get(k):
             tech.append(e(ad[k]))
@@ -75,6 +78,8 @@ def build_message(ad, rule, price_drop_from=None):
 
     if ad.get("phones"):
         lines.append("📞 " + ", ".join(fmt_phone(p) for p in ad["phones"]))
+    for w in ad.get("warnings") or []:
+        lines.append(f"❗ <b>{e(w)}</b>")
     if rule.check:
         lines.append(f"❓ <b>Уточнить:</b> {e(rule.check)}")
     notes = f"⚠️ <b>На что обратить внимание:</b> {e(rule.notes)}" if rule.notes else ""

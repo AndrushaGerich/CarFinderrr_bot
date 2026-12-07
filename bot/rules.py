@@ -100,18 +100,18 @@ def match(ad):
     if mentions(C.GAS_RE, ad.get("text")):
         return rule, "ГБО (в тексте)"
 
-    # мотор
+    # мотор: поле пустое — ищем в тексте; не нашли — присылаем с пометкой «уточнить объём»
+    warnings = ad["warnings"] = []
     engine = ad.get("engine")
     if engine is None:
         engine = engine_from_text(ad.get("text"))
-        if engine is None:
-            return rule, "не удалось определить объём"
-        ad["engine_from_text"] = True
-        ad["engine"] = engine
+        if engine is not None:
+            ad["engine_from_text"] = True
+            ad["engine"] = engine
 
     # версия (годы + топливо + объём)
     fuel = ad.get("fuel_id")
-    ok = False
+    ok, allowed = False, set()
     for v in rule.variants:
         y1, y2 = v.years
         y1 = y1 if y1 is not None else C.MIN_YEAR_DEFAULT
@@ -119,27 +119,28 @@ def match(ad):
             continue
         if fuel not in v.fuels:
             continue
+        if v.engines is not None and engine is None:
+            allowed |= set(v.engines)            # объём неизвестен — подойдёт, если он из этого списка
+            ok = True
+            continue
         if v.engines is not None and engine not in v.engines:
             continue
         ok = True
         break
     if not ok:
         return rule, f"версия не из списка ({year}, {ad.get('fuel')}, {engine} л)"
+    if engine is None:
+        need = " или ".join(f"{e} л" for e in sorted(allowed)) if allowed else "по списку"
+        warnings.append(f"Объём мотора не указан — уточнить: подходит только {need}")
 
     if rule.drive is not None and ad.get("drive_id") != rule.drive:
         return rule, f"привод «{ad.get('drive')}»"
     if rule.body is not None and ad.get("body_id") != rule.body:
         return rule, f"кузов «{ad.get('body')}»"
-    if ad.get("origin_id") in rule.reject_origin:
-        return rule, f"происхождение «{ad.get('origin')}»"
-    for r_fuel, r_engine, (r_y1, r_y2), r_origin in rule.extra_reject:
-        if ((r_fuel is None or fuel == r_fuel) and (r_engine is None or engine == r_engine)
-                and r_y1 <= year <= r_y2 and (r_origin is None or ad.get("origin_id") == r_origin)):
-            return rule, "запрещённая версия (по списку)"
     if rule.reject_text and mentions(rule.reject_text, ad.get("text")):
         return rule, "в тексте запрещённая версия (DSG/GDI/турбо/робот)"
     if rule.six_speed_before and year < rule.six_speed_before:
         if not re.search(C.SIX_SPEED_RE, ad.get("text") or "", re.I):
-            return rule, f"до {rule.six_speed_before} г. нужен явный 6-ст. автомат в тексте"
+            warnings.append("6-ступенчатый автомат в объявлении не указан — уточнить (4-ступенчатый не брать)")
 
     return rule, None

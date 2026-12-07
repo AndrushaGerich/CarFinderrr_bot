@@ -74,12 +74,13 @@ def test_polo_only_sedan():
     assert not ok(ad("polo", year=2015, engine=1.6, fuel=C.FUEL_PETROL, tr=C.TR_AUTO, body_id=27))
 
 
-def test_jetta_passat_us_only():
+def test_jetta_passat_any_origin():
     j = dict(year=2017, engine=1.4, fuel=C.FUEL_PETROL, tr=C.TR_AUTO)
     assert ok(ad("jetta", origin_id=C.ORIGIN_USA, **j))
-    assert not ok(ad("jetta", origin_id=C.ORIGIN_EU, **j))
+    assert ok(ad("jetta", origin_id=C.ORIGIN_EU, **j))                   # происхождение не важно
+    assert not ok(ad("jetta", **dict(j, text="коробка DSG")))
     assert not ok(ad("jetta", origin_id=C.ORIGIN_USA, **dict(j, fuel=C.FUEL_HYBRID)))   # Jetta Hybrid = DSG
-    assert ok(ad("passat", year=2015, engine=1.8, fuel=C.FUEL_PETROL, tr=C.TR_AUTO, origin_id=C.ORIGIN_USA))
+    assert ok(ad("passat", year=2015, engine=1.8, fuel=C.FUEL_PETROL, tr=C.TR_AUTO, origin_id=C.ORIGIN_EU))
     assert not ok(ad("passat", year=2015, engine=2.5, fuel=C.FUEL_PETROL, tr=C.TR_AUTO))
 
 
@@ -119,10 +120,11 @@ def test_fusion_hybrid_and_energi_not_ecoboost():
 def test_rio_six_speed_and_gdi():
     p = C.FUEL_PETROL
     assert ok(ad("rio", year=2018, engine=1.4, fuel=p, tr=C.TR_AUTO))
-    assert not ok(ad("rio", year=2015, engine=1.6, fuel=p, tr=C.TR_AUTO))
-    assert ok(ad("solaris", year=2015, engine=1.6, fuel=p, tr=C.TR_AUTO, text="АКПП 6-ступенчатая"))
-    assert not ok(ad("rio", year=2015, engine=1.6, fuel=p, tr=C.TR_AUTO, origin_id=C.ORIGIN_USA,
-                     text="6-ст автомат"))
+    a = ad("rio", year=2015, engine=1.6, fuel=p, tr=C.TR_AUTO)                # 6-ст. не указан — с пометкой
+    assert ok(a) and any("6-ступенчатый" in w for w in a["warnings"])
+    a = ad("solaris", year=2015, engine=1.6, fuel=p, tr=C.TR_AUTO, text="АКПП 6-ступенчатая")
+    assert ok(a) and not a["warnings"]
+    assert ok(ad("rio", year=2015, engine=1.6, fuel=p, tr=C.TR_AUTO, origin_id=C.ORIGIN_USA))
     assert not ok(ad("rio", year=2018, engine=1.4, fuel=p, tr=C.TR_AUTO, text="мотор GDI"))
 
 
@@ -137,7 +139,18 @@ def test_engine_from_text():
     assert engine_from_text("Мотор 1.6 MPI, автомат") == 1.6
     assert engine_from_text("1.6 или 1.8") is None
     assert ok(ad("octavia", year=2015, engine=None, fuel=C.FUEL_PETROL, tr=C.TR_AUTO, text="1.6 MPI автомат"))
-    assert not ok(ad("octavia", year=2015, engine=None, fuel=C.FUEL_PETROL, tr=C.TR_AUTO, text=""))
+    a = ad("octavia", year=2015, engine=None, fuel=C.FUEL_PETROL, tr=C.TR_AUTO, text="")
+    assert ok(a) and "подходит только 1.6 л" in a["warnings"][0]          # объём не указан — с пометкой
+    a = ad("civic", year=2017, engine=None, fuel=C.FUEL_PETROL, tr=C.TR_CVT, text="")
+    assert ok(a) and "2.0 л" in a["warnings"][0]
+    assert not ok(ad("golf", year=2016, engine=None, fuel=99, tr=C.TR_AUTO))   # электро — не та версия
+
+
+def test_message_shows_warnings():
+    a = ad("octavia", year=2015, engine=None, fuel=C.FUEL_PETROL, tr=C.TR_AUTO, text="", mileage_km=150000)
+    rule, _ = match(a)
+    text = build_message(a, rule)
+    assert "объём не указан" in text and "❗" in text and "None л" not in text
 
 
 def test_message_and_buttons():
