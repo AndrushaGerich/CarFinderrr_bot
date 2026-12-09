@@ -14,10 +14,15 @@ ask() { local v; read -r -p "$1" v </dev/tty; printf '%s' "$v"; }
 
 [ "$(id -u)" -eq 0 ] || { echo "Запустите от root (или через sudo)"; exit 1; }
 
-say "Устанавливаю Python и git"
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq
-apt-get install -y -qq python3 python3-venv git curl ca-certificates >/dev/null
+if command -v git >/dev/null && command -v curl >/dev/null && python3 -c "import venv, ensurepip" 2>/dev/null; then
+  say "Python и git уже установлены"
+else
+  say "Устанавливаю Python и git"
+  # сбой зеркала Ubuntu («Mirror sync in progress») не должен останавливать установку
+  apt-get update -qq || echo "Предупреждение: не все списки пакетов обновились, продолжаю"
+  apt-get install -y -qq python3 python3-venv git curl ca-certificates >/dev/null
+fi
 
 say "Скачиваю бота"
 id carbot >/dev/null 2>&1 || useradd --system --home "$DATA" --shell /usr/sbin/nologin carbot
