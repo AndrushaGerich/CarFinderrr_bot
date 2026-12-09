@@ -9,6 +9,7 @@ from typing import Optional
 
 # ---------------------------------------------------------------- базовые условия
 MAX_PRICE_EUR = 11_000
+MIN_PRICE_EUR = 1_500             # дешевле — почти всегда цена-заглушка («999», «1»), а не реальная
 MIN_YEAR_DEFAULT = 2010          # если у модели не указан свой год
 MAX_MILEAGE_KM = 200_000
 USD_TO_EUR = 0.86                # для редких объявлений с ценой в долларах
@@ -50,6 +51,8 @@ GAS_RE = (r"\bгбо\b|\bгаз\b|газ[\s/-]*бензин|бензин[\s/-]*�
           r"gaz[\s/-]*benzin|benzin\w*[\s/-]*gaz|газов\w* оборуд")
 # DSG у VW / Skoda (на 999 его почти всегда отмечают как «Автомат»)
 DSG_RE = r"\bdsg\b|\bдсг\b|робот|\bdq\s?200\b|\bdq\s?250\b|\bdq\s?381\b"
+# робот MMT / i-SHIFT у Toyota и Honda
+MMT_RE = r"\bmmt\b|робот|multimode|multi-mode|i-?shift"
 # прямой впрыск, турбо, роботы DCT у Hyundai / Kia
 GDI_RE = r"\bt?-?gdi\b|\bgdi\b|турбо|\bturbo\b|\bt-?gdi\b|\bdct\b|робот"
 # упоминание 6-ступенчатого автомата
@@ -95,6 +98,12 @@ RULES: tuple = (
          transmissions=HYBRID_TR,
          notes="Высоковольтная батарея (диагностика по блокам), помпа, клапан EGR, вентилятор "
                "охлаждения батареи. Лучше 2013+. Универсал Touring Sports самый практичный"),
+    Rule("prius_plus", 1, "Toyota Prius+ / Prius v", (19922, 21601), (V(2012, None, HX, [1.8]),),
+         transmissions=HYBRID_TR,
+         notes="Батарея (диагностика по блокам), помпа, EGR. Большой салон и багажник"),
+    Rule("yaris_hybrid", 1, "Toyota Yaris Hybrid / Prius C", (169, 21600), (V(2012, 2020, HX, [1.5]),),
+         transmissions=HYBRID_TR,
+         notes="Батарея, помпа. Маленькая городская машина, тесный задний ряд"),
     Rule("camry_hybrid", 1, "Toyota Camry Hybrid (XV50)", (104,), (V(2012, 2017, HX, [2.5]),),
          transmissions=HYBRID_TR,
          notes="Батарея, помпа охлаждения инвертора. Обычно из США — VIN по Carfax и аукционам. "
@@ -116,14 +125,30 @@ RULES: tuple = (
          notes="Нагар на клапанах (неровный холостой ход), аккумулятор для i-stop, экран Mazda Connect, "
                "подвеска, ржавчина у машин из США и Канады"),
 
+    Rule("mazda2_dj", 1, "Mazda 2 (DJ)", (322,), (V(2015, None, [P], [1.5]),),
+         notes="То же, что у Mazda 3: нагар на клапанах, аккумулятор для i-stop. Компактный салон"),
+
     # ------------------------------------------------------------ 🥈 второе место
     Rule("fusion_hybrid", 2, "Ford Fusion Hybrid (США)", (400,), (V(2013, 2020, HX, [2.0]),),
          transmissions=HYBRID_TR,
          notes="Батарея и её вентилятор (забивается пылью), история по VIN. Energi (плагин-гибрид) — "
                "маленький багажник. Версии с EcoBoost не брать"),
+    Rule("cmax_hybrid", 2, "Ford C-Max Hybrid (США)", (441,), (V(2013, 2018, HX, [2.0]),),
+         transmissions=HYBRID_TR,
+         notes="Агрегаты как у Fusion Hybrid, обычно дешевле. Вентилятор батареи, история по VIN"),
+    Rule("mkz_hybrid", 2, "Lincoln MKZ Hybrid (США)", (22579,), (V(2013, 2020, HX, [2.0]),),
+         transmissions=HYBRID_TR,
+         notes="Тот же Fusion Hybrid в премиальном исполнении. VIN и аукционная история"),
+    Rule("is300h", 2, "Lexus IS 300h", (137,), (V(2013, None, HX, [2.5]),),
+         transmissions=HYBRID_TR,
+         notes="Очень надёжный, в бюджет вписывается на пределе. Задний привод, небольшой багажник"),
     Rule("niro_hybrid", 2, "Kia Niro Hybrid / Plug-in", (22377,), (V(2017, 2021, [H, PH], [1.6]),),
          transmissions=AUTO_CVT_ROBOT,
          notes="Батарея, работа робота, нагар на клапанах"),
+    Rule("sonata_optima_hybrid", 2, "Hyundai Sonata Hybrid / Kia Optima Hybrid", (366, 1739),
+         (V(2011, None, HX, [2.0, 2.4]),), transmissions=HYBRID_TR,
+         notes="Батарея, стартер-генератор. Лучше 2016+, модели 2011–2015 слабее",
+         check="Это гибрид, а не обычная 2.4 GDI"),
     Rule("insight3", 2, "Honda Insight (3-е поколение)", (1682,), (V(2019, None, HX, [1.5]),),
          transmissions=HYBRID_TR,
          notes="В бюджете почти только с аукционной историей — проверить характер аварии и качество ремонта"),
@@ -146,8 +171,24 @@ RULES: tuple = (
     Rule("chr", 2, "Toyota C-HR", (22240,), (V(2017, None, HX, [1.8]), V(2017, None, [P], [2.0])),
          transmissions=HYBRID_TR,
          notes="Батарея у гибрида, масло в вариаторе. Гибрид вписывается в бюджет на пределе"),
+    Rule("auris_petrol", 2, "Toyota Auris (без гибрида)", (560,), (V(2012, 2018, [P], [1.6]),),
+         reject_text=MMT_RE,
+         notes="Масло в вариаторе. Робот MMT и мотор 1.33 не брать",
+         check="Коробка — вариатор, не робот MMT"),
+    Rule("corolla_e150", 2, "Toyota Corolla (E150)", (66,), (V(2010, 2013, [P], [1.6, 1.8]),),
+         reject_text=MMT_RE,
+         notes="Простой и очень живучий, 4-ст. автомат",
+         check="Коробка — автомат, не робот MMT"),
     Rule("hrv", 2, "Honda HR-V", (217,), (V(2016, None, [P], [1.8]),),
          notes="Масло в вариаторе каждые 40–50 тыс. км"),
+
+    Rule("jazz_fit", 2, "Honda Jazz / Fit (3-е поколение)", (256, 24837), (V(2014, None, [P], [1.3, 1.5]),),
+         reject_text=MMT_RE,
+         notes="Масло в вариаторе. Робот i-SHIFT и Fit Hybrid с роботом DCT не брать",
+         check="Коробка — вариатор"),
+    Rule("vitara", 2, "Suzuki Vitara", (492,), (V(2015, None, [P], [1.6, 1.4]),),
+         notes="Надёжная и простая, 1.6 + 6-ст. автомат Aisin",
+         check="Если мотор 1.4 Boosterjet (турбо) — только с полной сервисной историей"),
 
     # ------------------------------------------------------------ 🥉 третье место
     Rule("rapid", 3, "Skoda Rapid", (12490,), (V(2012, 2019, [P], [1.6]),), reject_text=DSG_RE,
@@ -161,12 +202,31 @@ RULES: tuple = (
          (V(2010, None, [P], [1.4, 1.6]),), reject_text=GDI_RE, six_speed_before=2017,
          notes="Эндоскопия цилиндров (задиры), катализатор. Лучше 2017+",
          check="Мотор MPI, не GDI (у американских Rio/Accent 2012–2017 1.6 — GDI)"),
+    Rule("ceed", 3, "Kia Ceed", (261, 845, 618), (V(2012, 2018, [P], [1.6]),), reject_text=GDI_RE,
+         notes="Как у i30: эндоскопия цилиндров, катализатор",
+         check="Мотор MPI (не GDI), коробка 6-ст. автомат (не DCT)"),
+    Rule("cerato_forte", 3, "Kia Cerato / Forte", (771, 34183), (V(2013, 2018, [P], [1.6, 2.0]),),
+         reject_text=GDI_RE,
+         notes="Эндоскопия цилиндров, катализатор",
+         check="Мотор MPI, не GDI"),
     Rule("elantra_us", 3, "Hyundai Elantra (США, AD)", (304,), (V(2016, 2020, [P], [2.0]),),
          reject_text=GDI_RE,
          notes="Эндоскопия цилиндров, катализатор; у версий с ключом нет иммобилайзера"),
     Rule("i30", 3, "Hyundai i30", (709,), (V(2012, 2017, [P], [1.4, 1.6]),), reject_text=GDI_RE,
          notes="Эндоскопия цилиндров, катализатор",
          check="Мотор MPI (не GDI), коробка 6-ст. автомат (не DCT)"),
+    Rule("fabia", 3, "Skoda Fabia", (170,), (V(2010, 2014, [P], [1.6]),), reject_text=DSG_RE,
+         notes="Только 1.6 MPI + 6-ст. автомат",
+         check="Коробка — классический автомат, не DSG"),
+    Rule("soul", 3, "Kia Soul", (855,), (V(2014, 2019, [P], [1.6]),), reject_text=GDI_RE,
+         notes="Только 1.6 MPI + 6-ст. автомат",
+         check="Мотор MPI, не GDI и не турбо"),
+    Rule("creta", 3, "Hyundai Creta", (21361,), (V(2016, None, [P], [1.6]),), reject_text=GDI_RE,
+         notes="Эндоскопия цилиндров, катализатор. В Молдове встречается редко"),
+    Rule("yaris_petrol", 3, "Toyota Yaris (без гибрида)", (169,), (V(2011, None, [P], [1.3, 1.5]),),
+         reject_text=MMT_RE,
+         notes="Вариатор; робот MMT не брать",
+         check="Коробка — вариатор, не робот MMT"),
     Rule("golf", 3, "VW Golf", (83,), (V(2010, 2012, [P], [1.6]), V(2015, None, [P], [1.6])),
          reject_text=DSG_RE,
          notes="Стук поршней на холодную у 1.6 MPI 2013–2015",

@@ -85,3 +85,83 @@ def market_line(est):
     else:
         verdict = f"дороже рынка на {d:.0f}%"
     return f"📊 {verdict} (медиана ~{m} € по {est['n']} похожим: {est.get('how', 'год ±1')})"
+
+
+# ---------------------------------------------------------------- динамика цен
+def classify(ad):
+    """К какому правилу списка относится машина, без учёта цены (для рынка выше бюджета)."""
+    from .config import MIN_PRICE_EUR
+    from .rules import match                       # локальный импорт: rules ↔ market
+    if (ad.get("price_eur") or 0) < MIN_PRICE_EUR:  # цена-заглушка — не учитываем в рынке
+        return None
+    rule, reason = match(dict(ad, price_eur=float(MIN_PRICE_EUR)))
+    return rule if reason is None else None
+
+
+def snapshot(pool):
+    """Срез рынка: {правило: {"n": сколько, "y": {год: медиана €}, "dr": доля со снижением %, "da": ср. снижение %}}."""
+    by_rule = {}
+    for ad in pool:
+        if not ad.get("price_eur") or not ad.get("year"):
+            continue
+        rule = classify(ad)
+        if rule:
+            by_rule.setdefault(rule.key, []).append(ad)
+    out = {}
+    for key, ads in by_rule.items():
+        years = {}
+        for a in ads:
+            years.setdefault(str(a["year"]), []).append(a["price_eur"])
+        drops = [(a["price_start"] - a["price_eur"]) / a["price_start"] * 100 for a in ads
+                 if a.get("price_start") and a["price_eur"] < a["price_start"] <= a["price_eur"] * 2]
+        out[key] = {"n": len(ads),
+                    "y": {y: round(statistics.median(v)) for y, v in years.items() if len(v) >= 2},
+                    "dr": round(len(drops) / len(ads) * 100), "da": round(statistics.mean(drops), 1) if drops else 0}
+    return out
+
+
+def change(trend, key, days, today):
+    """Изменение медианной цены модели за `days` дней в % (по годам выпуска, которые есть в обоих срезах)."""
+    import datetime as dt
+    target = (dt.date.fromisoformat(today) - dt.timedelta(days=days))
+    older = [d for d in trend if dt.date.fromisoformat(d) <= target]
+    if not older or today not in trend:
+        return None
+    past = trend[max(older)].get(key)
+    now = trend[today].get(key)
+    if not past or not now:
+        return None
+    ratios = [now["y"][y] / past["y"][y] - 1 for y in now["y"] if y in past["y"] and past["y"][y]]
+    if not ratios:
+        return None
+    return {"pct": statistics.median(ratios) * 100, "n_now": now["n"], "n_past": past["n"],
+            "since": max(older)}
+
+
+def dynamics_text(trend, today, rules, only_keys=None):
+    if today not in trend:
+        return "📈 Данных о рынке пока нет — они появятся в течение часа после запуска."
+    lines = ["📈 <b>Динамика цен</b> (медиана по годам выпуска, рынок до 20 000 €)", ""]
+    first = min(trend)
+    for rule in rules:
+        if only_keys and rule.key not in only_keys:
+            continue
+        cur = trend[today].get(rule.key)
+        if not cur or cur["n"] < 3:
+            continue
+        parts = [f"в продаже {cur['n']}"]
+        for days in (7, 30):
+            ch = change(trend, rule.key, days, today)
+            if ch:
+                arrow = "🔻" if ch["pct"] <= -1 else "🔺" if ch["pct"] >= 1 else "➖"
+                parts.append(f"{days} дн.: {arrow}{ch['pct']:+.0f}% (было {ch['n_past']} шт.)")
+        if cur.get("dr"):
+            parts.append(f"снижали цену {cur['dr']}% (в ср. −{cur['da']:.0f}%)")
+        lines.append(f"<b>{rule.name.split(' (')[0]}</b>: " + " · ".join(parts))
+    if len(lines) == 2:
+        return "📈 По этой модели сейчас слишком мало объявлений для динамики."
+    import datetime as dt
+    if (dt.date.fromisoformat(today) - dt.date.fromisoformat(first)).days < 7:
+        lines += ["", f"<i>История цен копится с {first}: сравнение за 7 дней появится через неделю, "
+                      "за 30 — через месяц. «Снижали цену» — по истории самих объявлений, видно уже сейчас.</i>"]
+    return "\n".join(lines)

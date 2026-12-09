@@ -5,7 +5,7 @@ from bot.telegram import build_message, build_keyboard, fmt_phone
 
 MODEL = {"auris": 560, "camry": 104, "es": 461, "ioniq": 22418, "corolla": 66, "mazda3": 379,
          "fusion": 400, "niro": 22377, "insight": 1682, "civic": 166, "avensis": 48, "accord": 163,
-         "jetta": 75, "golf": 83, "octavia": 190, "rapid": 12490, "polo": 178, "rio": 131,
+         "jetta": 75, "prius": 160, "yaris": 169, "fit": 24837, "vitara": 492, "ceed": 261, "soul": 855, "golf": 83, "octavia": 190, "rapid": 12490, "polo": 178, "rio": 131,
          "solaris": 12585, "elantra": 304, "passat": 117, "cx5": 12498, "focus": 999999}
 
 
@@ -31,6 +31,9 @@ def test_manual_never():
     assert not ok(ad("auris", tr=C.TR_MANUAL))
 
 
+def test_price_placeholder():
+    assert not ok(ad("auris", price=999))
+
 def test_price_mileage_limits():
     assert not ok(ad("auris", price=11_001))
     assert ok(ad("auris", price=11_000))
@@ -50,7 +53,7 @@ def test_model_not_in_list():
 
 def test_years_from_list():
     assert ok(ad("avensis", year=2009, engine=2.0, fuel=C.FUEL_PETROL))   # исключение: Avensis с 2009
-    assert not ok(ad("corolla", year=2012, engine=1.6, fuel=C.FUEL_PETROL))  # E170 — с 2013
+    assert not ok(ad("corolla", year=2009, engine=1.6, fuel=C.FUEL_PETROL))  # E150 — с 2010
     assert not ok(ad("ioniq", year=2016, engine=1.6))                       # Ioniq — с 2017
 
 
@@ -181,3 +184,30 @@ def test_plugin_hybrids():
     assert ok(ad("ioniq", year=2018, engine=1.6, fuel=C.FUEL_PHEV))
     assert ok(ad("niro", year=2019, engine=1.6, fuel=C.FUEL_PHEV))
     assert ok(ad("camry", year=2014, engine=2.5, fuel=C.FUEL_PHEV))
+
+
+def rule_of(a):
+    r, reason = match(a)
+    return r.key if r and reason is None else None
+
+
+def test_one_model_several_rules():
+    p = C.FUEL_PETROL
+    assert rule_of(ad("corolla", year=2016, engine=1.6, fuel=p, tr=C.TR_CVT)) == "corolla_e170"
+    assert rule_of(ad("corolla", year=2011, engine=1.6, fuel=p, tr=C.TR_AUTO)) == "corolla_e150"
+    assert rule_of(ad("corolla", year=2011, engine=1.6, fuel=p, tr=C.TR_ROBOT)) is None        # MMT
+    assert rule_of(ad("auris", year=2015, engine=1.8)) == "auris_hybrid"
+    assert rule_of(ad("auris", year=2015, engine=1.6, fuel=p)) == "auris_petrol"
+    assert rule_of(ad("auris", year=2015, engine=1.3, fuel=p)) is None                         # 1.33
+    assert rule_of(ad("yaris", year=2016, engine=1.5)) == "yaris_hybrid"
+    assert rule_of(ad("yaris", year=2016, engine=1.3, fuel=p)) == "yaris_petrol"
+
+
+def test_new_models():
+    p = C.FUEL_PETROL
+    assert rule_of(ad("prius", year=2015, engine=1.8)) is None                                  # Prius убран
+    assert rule_of(ad("fit", year=2016, engine=1.5, fuel=p)) == "jazz_fit"
+    assert rule_of(ad("fit", year=2016, engine=1.5, fuel=C.FUEL_HYBRID)) is None               # Fit Hybrid (DCT)
+    assert rule_of(ad("vitara", year=2017, engine=1.4, fuel=p, tr=C.TR_AUTO)) == "vitara"
+    assert rule_of(ad("ceed", year=2015, engine=1.6, fuel=p, tr=C.TR_AUTO, text="мотор GDI")) is None
+    assert rule_of(ad("soul", year=2016, engine=2.0, fuel=p, tr=C.TR_AUTO)) is None             # американский 2.0

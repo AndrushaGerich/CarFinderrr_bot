@@ -16,6 +16,7 @@ class State:
         self.sigs = {}       # подпись машины -> id (одна машина под разными объявлениями)
         self.favs = {}       # id -> {"n": название, "p": цена при добавлении, "y": год, "a": когда добавлено}
         self.day = {}        # статистика за день для вечерней сводки
+        self.trend = {}      # дата -> срез рынка по моделям (для динамики цен), до 120 дней
         self.initialized = False
         if os.path.exists(path):
             with open(path, encoding="utf-8") as f:
@@ -24,6 +25,7 @@ class State:
             self.sigs = data.get("sigs", {})
             self.favs = data.get("favs", {})
             self.day = data.get("day", {})
+            self.trend = data.get("trend", {})
             self.initialized = data.get("initialized", bool(self.ads))
 
     @property
@@ -77,6 +79,11 @@ class State:
             self.day = {"date": today, "new": 0, "drops": 0, "gone": [], "best": [], "sent_summary": False}
         return self.day
 
+    def add_snapshot(self, today, snap):
+        self.trend[today] = snap
+        for d in sorted(self.trend)[:-FORGET_AFTER_DAYS]:
+            self.trend.pop(d)
+
     def prune(self):
         limit = time.time() - FORGET_AFTER_DAYS * 86400
         for ad_id in [k for k, v in self.ads.items()
@@ -90,5 +97,5 @@ class State:
         tmp = self.path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump({"initialized": True, "ads": self.ads, "sigs": self.sigs, "favs": self.favs,
-                       "day": self.day}, f, ensure_ascii=False, indent=0, sort_keys=True)
+                       "day": self.day, "trend": self.trend}, f, ensure_ascii=False, indent=0, sort_keys=True)
         os.replace(tmp, self.path)

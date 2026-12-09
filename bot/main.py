@@ -39,6 +39,8 @@ class ConsoleSender:
 
     def send_text(self, text, reply_markup=None):
         print("\n=== СООБЩЕНИЕ ===\n" + text)
+        for row in (reply_markup or {}).get("inline_keyboard", []):
+            print("   [" + "] [".join(b["text"] for b in row) + "]")
 
     def get_updates(self, offset, wait=0):
         if wait:
@@ -147,6 +149,41 @@ def track_favorites_and_gone(sender, state, ads, matched):
         log.info("Снято с продажи: %s", ad_id)
 
 
+# модели, добавленные 09.12.2026 — для первого запуска после обновления (раньше список не запоминался)
+ADDED_2026_12_09 = {"prius_plus", "yaris_hybrid", "mazda2_dj", "cmax_hybrid", "mkz_hybrid", "is300h",
+                    "sonata_optima_hybrid", "auris_petrol", "corolla_e150", "jazz_fit", "vitara", "fabia",
+                    "ceed", "cerato_forte", "soul", "creta", "yaris_petrol"}
+
+
+def announce_new_rules(sender, state, matched):
+    keys_now = sorted(r.key for r in C.RULES)
+    old = state.meta.get("rule_keys")
+    if old == keys_now:
+        return
+    if old is None:
+        old = [k for k in keys_now if k not in ADDED_2026_12_09]
+    new_keys = set(keys_now) - set(old)
+    state.meta["rule_keys"] = keys_now
+    if not new_keys:
+        return
+    fresh = [(r, a) for r, a in matched if r.key in new_keys and state.known(a) is None]
+    for rule, ad in fresh:
+        state.remember(ad, sent=False, name=rule.name)
+    counts = collections.Counter(r for r, _ in fresh)
+    lines = [f"🆕 <b>Список моделей обновлён</b>: добавлено {len(new_keys)}, по ним сейчас "
+             f"<b>{len(fresh)}</b> объявлений.", ""]
+    for rule in C.RULES:
+        if rule.key in new_keys:
+            lines.append(f"{C.PLACE_EMOJI[rule.place]} {rule.name} — {counts.get(rule, 0)}")
+    lines += ["", "По одному их присылать не буду. Смотрите через <b>💶 По цене</b> или напишите модель, "
+                  "например <code>Yaris</code>. Новые объявления по этим моделям буду присылать как обычно."]
+    try:
+        sender.send_text("\n".join(lines))
+    except Exception:  # noqa: BLE001
+        log.exception("Не отправилась сводка по новым моделям")
+    log.info("Новые модели: %s, отмечено %s объявлений", sorted(new_keys), len(fresh))
+
+
 def check_once(sender, state, opt, with_commands=True, market=None):
     """Одна проверка 999.md. Возвращает (код выхода, подходящие, все загруженные).
     market — оценка рынка (bot.market.Market), если есть."""
@@ -206,6 +243,9 @@ def check_once(sender, state, opt, with_commands=True, market=None):
         log.info("Первый запуск: отправлена сводка, %s объявлений отмечены", len(matched))
         return 0, matched, ads
 
+    # ---------- список моделей изменился: объявления по новым моделям — одной сводкой, а не по одному
+    announce_new_rules(sender, state, matched)
+
     # ---------- избранное и снятые с продажи
     try:
         track_favorites_and_gone(sender, state, ads, matched)
@@ -257,8 +297,10 @@ def check_once(sender, state, opt, with_commands=True, market=None):
 
 
 def make_ctx(state, matched, opt):
+    from .market import dynamics_text
     return {"matched": matched, "chat_id": opt["chat_id"], "summary_text": summary_text,
-            "evening_text": lambda: evening.evening_text(state, matched)}
+            "evening_text": lambda: evening.evening_text(state, matched),
+            "dynamics_text": lambda keys=None: dynamics_text(state.trend, evening.today(), C.RULES, keys)}
 
 
 def run():

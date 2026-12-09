@@ -4,6 +4,7 @@ import html
 import os
 from zoneinfo import ZoneInfo
 
+from . import config as C
 from .market import DEAL_PCT
 
 
@@ -53,6 +54,16 @@ def evening_text(state, matched):
         for rule, ad in deals[:5]:
             lines.append(f"   • <a href=\"{ad['url']}\">{html.escape(rule.name)} {ad['year']}</a> — "
                          f"{_fmt(ad['price_eur'])} € ({ad['market']['diff']:.0f}%)")
+    moves = []
+    from .market import change
+    for rule in C.RULES:
+        ch = change(state.trend, rule.key, 7, today())
+        if ch and abs(ch["pct"]) >= 2 and ch["n_now"] >= 5:
+            moves.append((ch["pct"], rule))
+    if moves:
+        moves.sort(key=lambda x: x[0])
+        lines += ["", "📈 <b>Цены за неделю:</b> " + ", ".join(
+            f"{r.name.split(' (')[0]} {p:+.0f}%" for p, r in moves[:5]) + " · подробнее — <code>динамика</code>"]
     lines += ["", f"Всего подходит сейчас: {len(matched)}. Команда <code>выгодные</code> — все дешевле рынка на {DEAL_PCT}%+."]
     return "\n".join(lines)
 

@@ -3,6 +3,7 @@
 Бот на GitHub Actions не работает постоянно, поэтому команды читаются при каждом запуске
 по расписанию (раз в ~10 минут) — ответ приходит с такой задержкой.
 """
+import html
 import logging
 import os
 import re
@@ -24,6 +25,8 @@ BRANDS = {
     "Ford": ["ford", "форд"],
     "Volkswagen": ["volkswagen", "vw", "фольксваген", "фольц", "фольк"],
     "Skoda": ["skoda", "шкода"],
+    "Lincoln": ["lincoln", "линкольн"],
+    "Suzuki": ["suzuki", "сузуки"],
 }
 # правило -> марка и слова модели
 MODELS = {
@@ -47,29 +50,60 @@ MODELS = {
     "hrv": ("Honda", ["hr-v", "hrv", "хрв"]),
     "rapid": ("Skoda", ["rapid", "рапид"]),
     "polo_sedan": ("Volkswagen", ["polo", "поло"]),
-    "rio_solaris_accent": ("Kia", ["rio", "рио", "solaris", "солярис", "accent", "акцент"]),
+    "rio_solaris_accent": (("Kia", "Hyundai"), ["rio", "рио", "solaris", "солярис", "accent", "акцент"]),
     "elantra_us": ("Hyundai", ["elantra", "элантра"]),
     "i30": ("Hyundai", ["i30", "ай30"]),
     "golf": ("Volkswagen", ["golf", "гольф"]),
     "octavia": ("Skoda", ["octavia", "октавия"]),
     "passat_us": ("Volkswagen", ["passat", "пассат"]),
     "cx5": ("Mazda", ["cx-5", "cx5", "сх5", "сх-5"]),
+    "prius_plus": ("Toyota", ["prius", "приус", "prius+", "prius-v"]),
+    "yaris_hybrid": ("Toyota", ["yaris", "ярис", "prius", "приус", "prius-c"]),
+    "yaris_petrol": ("Toyota", ["yaris", "ярис"]),
+    "auris_petrol": ("Toyota", ["auris", "аурис"]),
+    "corolla_e150": ("Toyota", ["corolla", "королла", "корола"]),
+    "mazda2_dj": ("Mazda", ["2", "mazda2", "мазда2"]),
+    "cmax_hybrid": ("Ford", ["c-max", "cmax", "с-макс", "смакс", "смакс"]),
+    "mkz_hybrid": ("Lincoln", ["mkz", "мкз"]),
+    "is300h": ("Lexus", ["is", "is300h", "ис"]),
+    "sonata_optima_hybrid": (("Hyundai", "Kia"), ["sonata", "соната", "optima", "оптима"]),
+    "jazz_fit": ("Honda", ["jazz", "джаз", "fit", "фит"]),
+    "vitara": ("Suzuki", ["vitara", "витара"]),
+    "fabia": ("Skoda", ["fabia", "фабия"]),
+    "ceed": ("Kia", ["ceed", "сид", "сиид", "proceed", "pro_ceed"]),
+    "cerato_forte": ("Kia", ["cerato", "церато", "forte", "форте"]),
+    "soul": ("Kia", ["soul", "соул"]),
+    "creta": ("Hyundai", ["creta", "крета"]),
 }
+
+
+def _brands_of(rule_key):
+    b = MODELS.get(rule_key, ((),))[0]
+    return {b} if isinstance(b, str) else set(b)
+DYN_WORDS = ("динамика", "dynamics", "тренд")
+PRICE_WORDS = {"по цене", "цена", "цены", "price"}
 FAV_WORDS = {"избранное", "избранные", "fav", "favorites"}
 DAY_WORDS = {"итоги", "итоги дня", "сводка дня"}
 DEAL_WORDS = {"выгодные", "выгодно", "дешевле рынка", "deals"}
 MORE_WORDS = {"ещё", "еще", "more", "дальше", "далее"}
 ALL_WORDS = {"все", "всё", "all", "список", "сводка"}
-REMOVE_KB = {"remove_keyboard": True}
+MAIN_KB = {"keyboard": [[{"text": "💶 По цене"}, {"text": "🔥 Выгодные"}],
+                        [{"text": "⭐ Избранное"}, {"text": "📊 Сводка"}, {"text": "📋 Итоги"}],
+                        [{"text": "➡️ Ещё"}]],
+           "resize_keyboard": True, "is_persistent": True}
+PRICE_BANDS = [(0, 6000)] + [(lo, lo + 1000) for lo in range(6000, 11000, 1000)]
+LIST_CHUNK = 3500            # Telegram: до 4096 символов в сообщении
 
 def help_text():
     text = ("Напишите <b>марку/модель</b> и, если нужно, <b>год</b> и <b>цену</b> — пришлю всё подходящее, "
             "что сейчас есть на 999.md:\n"
             "• <code>Auris</code> · <code>Toyota Auris 2015</code> · <code>Auris 2014-2016</code>\n"
             "• <code>Fusion 2016+</code> · <code>Lexus CT до 9000</code> · <code>Toyota от 2015 до 10000</code>\n\n"
+            "💶 <b>По цене</b> — машины по диапазонам: до 6 000, 6–7 тыс. … 10–11 тыс.\n"
             "<code>ещё</code> — следующие 25\n"
             "<code>выгодные</code> — дешевле рынка на 15% и больше\n"
             "<code>избранное</code> — машины, отмеченные ⭐\n"
+            "<code>динамика</code> или <code>динамика Auris</code> — как меняются цены\n"
             "<code>сводка</code> — сколько чего есть сейчас · <code>итоги</code> — итоги дня")
     if not os.environ.get("BOT_SERVER"):          # на GitHub Actions ответ не мгновенный
         text += "\n\n⏱ Бот проверяет сообщения раз в ~10 минут, ответ придёт с такой задержкой."
@@ -77,7 +111,7 @@ def help_text():
 
 
 def _rules_by_brand(brand):
-    return [r for r in C.RULES if MODELS.get(r.key, (None,))[0] == brand]
+    return [r for r in C.RULES if brand in _brands_of(r.key)]
 
 
 _YEAR = r"(?:19|20)\d{2}"
@@ -156,8 +190,8 @@ def parse_query(text):
     rest = [w for w in words if not (brand and w in BRANDS[brand])]
     found = []
     for rule in C.RULES:
-        r_brand, keys = MODELS.get(rule.key, (None, []))
-        if brand and r_brand != brand:
+        keys = MODELS.get(rule.key, ((), []))[1]
+        if brand and brand not in _brands_of(rule.key):
             continue
         # короткие ключи («3», «6», «es», «ct») — только вместе с маркой
         if any(w in keys and (len(w) > 2 or brand) for w in rest):
@@ -187,12 +221,101 @@ def _send_page(sender, state, items, offset, header):
     return sent, offset + len(page)
 
 
-def handle_callback(sender, state, cq, lookup, allowed_chat):
-    """Нажатие кнопки ⭐ под объявлением."""
+def _fmt(n):
+    return f"{int(round(n)):,}".replace(",", " ")
+
+
+def band_label(lo, hi):
+    return f"до {_fmt(hi)} €" if lo == 0 else f"{lo // 1000}–{hi // 1000} тыс. €"
+
+
+def in_band(matched, lo, hi):
+    items = [(r, a) for r, a in matched if lo < a["price_eur"] <= hi or (lo == 0 and a["price_eur"] <= hi)]
+    items.sort(key=lambda x: (x[0].place, x[1]["price_eur"]))
+    return items
+
+
+def price_menu(sender, matched):
+    buttons = []
+    for lo, hi in PRICE_BANDS:
+        n = len(in_band(matched, lo, hi))
+        buttons.append({"text": f"{band_label(lo, hi)} · {n}", "callback_data": f"pr:{lo}:{hi}"})
+    rows = [buttons[i:i + 2] for i in range(0, len(buttons), 2)]
+    sender.send_text("💶 <b>Выберите диапазон цены</b> — рядом с каждым видно, сколько машин из вашего списка "
+                     "сейчас продаётся:", reply_markup={"inline_keyboard": rows})
+
+
+def compact_line(rule, ad):
+    from .source_999 import days_on_sale        # локальный импорт, чтобы не было циклов
+    km = ad.get("mileage_km")
+    km_txt = "пробег ?" if ad.get("mileage_unknown") or not km else f"{round(km / 1000)} тыс. км"
+    days = days_on_sale(ad)
+    days_txt = f" · {days} дн." if days is not None else ""
+    flag = ""
+    est = ad.get("market")
+    if est and est["diff"] <= -DEAL_PCT:
+        flag = f" 🔥{est['diff']:.0f}%"
+    elif est and est["diff"] <= -5:
+        flag = f" 👍{est['diff']:.0f}%"
+    warn = " ❗" if ad.get("warnings") else ""
+    name = html.escape(rule.name.split(" (")[0])
+    return (f"<a href=\"{ad['url']}\">{name} {ad['year']}</a> · <b>{_fmt(ad['price_eur'])} €</b> · "
+            f"{km_txt}{days_txt}{flag}{warn}")
+
+
+def send_band_list(sender, matched, lo, hi):
+    items = in_band(matched, lo, hi)
+    if not items:
+        sender.send_text(f"💶 {band_label(lo, hi)}: сейчас ничего подходящего нет.")
+        return
+    head = (f"💶 <b>{band_label(lo, hi)}</b> — {len(items)} шт. Сначала 🥇, внутри — дешевле выше.\n"
+            "<i>дн. — сколько дней в продаже · 🔥/👍 — дешевле рынка · ❗ — есть что уточнить</i>")
+    chunks, cur, place = [], head, None
+    for rule, ad in items:
+        line = ""
+        if rule.place != place:
+            place = rule.place
+            line += f"\n\n{C.PLACE_EMOJI[place]} <b>{place}-е место</b>"
+        line += "\n" + compact_line(rule, ad)
+        if len(cur) + len(line) > LIST_CHUNK:
+            chunks.append(cur)
+            cur = line.lstrip("\n")
+        else:
+            cur += line
+    chunks.append(cur)
+    for i, text in enumerate(chunks):
+        markup = None
+        if i == len(chunks) - 1:
+            markup = {"inline_keyboard": [[{"text": f"📸 Показать с фото ({len(items)})",
+                                             "callback_data": f"prf:{lo}:{hi}"}]]}
+        sender.send_text(text, reply_markup=markup)
+
+
+def handle_callback(sender, state, cq, lookup, allowed_chat, matched=None):
+    """Нажатия кнопок: ⭐ избранное, диапазоны цены."""
     data = cq.get("data") or ""
     msg = cq.get("message") or {}
-    if str(msg.get("chat", {}).get("id")) != str(allowed_chat) or not data.startswith("fav:"):
-        return
+    if str(msg.get("chat", {}).get("id")) != str(allowed_chat):
+        return 0
+    if data.startswith(("pr:", "prf:")):
+        kind, lo, hi = data.split(":")
+        lo, hi = int(lo), int(hi)
+        try:
+            sender.answer_callback(cq["id"], band_label(lo, hi))
+        except Exception:  # noqa: BLE001
+            pass
+        if kind == "pr":
+            send_band_list(sender, matched or [], lo, hi)
+            return 0
+        items = in_band(matched or [], lo, hi)
+        if not items:
+            sender.send_text("В этом диапазоне сейчас пусто.")
+            return 0
+        n, off = _send_page(sender, state, items, 0, f"💶 <b>{band_label(lo, hi)}</b>")
+        state.meta.update({"q_ids": [a["id"] for _, a in items], "q_off": off, "q_label": band_label(lo, hi)})
+        return n
+    if not data.startswith("fav:"):
+        return 0
     ad_id = data[4:]
     rule, ad = lookup.get(ad_id, (None, None))
     name = rule.name if rule else state.ads.get(ad_id, {}).get("n", "")
@@ -207,6 +330,7 @@ def handle_callback(sender, state, cq, lookup, allowed_chat):
         sender.edit_keyboard(msg["chat"]["id"], msg["message_id"], markup)
     except Exception:  # noqa: BLE001
         log.exception("Не удалось обновить кнопку избранного")
+    return 0
 
 
 def send_favorites(sender, state, lookup):
@@ -249,16 +373,27 @@ def handle_commands(sender, state, ctx, updates=None):
     for upd in updates:
         meta["upd"] = max(meta.get("upd", 0), upd["update_id"])
         if upd.get("callback_query"):
-            handle_callback(sender, state, upd["callback_query"], lookup, allowed_chat)
+            sent += handle_callback(sender, state, upd["callback_query"], lookup, allowed_chat, matched)
             continue
         msg = upd.get("message") or {}
         text = (msg.get("text") or "").strip()
         if not text or str(msg.get("chat", {}).get("id")) != str(allowed_chat):
             continue                                    # чужие чаты игнорируем
         log.info("Команда: %s", text)
-        low = text.lower().lstrip("/")
+        low = re.sub(r"^[^\w/]+", "", text.lower()).strip().lstrip("/")   # «💶 По цене» → «по цене»
         if low in ("start", "help", "помощь", "menu", "меню"):
-            sender.send_text(help_text(), reply_markup=REMOVE_KB)      # заодно убираем старые кнопки марок
+            sender.send_text(help_text(), reply_markup=MAIN_KB)
+            continue
+        if low in PRICE_WORDS:
+            price_menu(sender, matched)
+            continue
+        if low.startswith(DYN_WORDS) and ctx.get("dynamics_text"):
+            rest = low.split(maxsplit=1)[1] if " " in low else ""
+            rules = parse_query(rest) if rest else None
+            if rest and not rules:
+                sender.send_text("Не понял модель. Пример: <code>динамика Auris</code> или просто <code>динамика</code>.")
+                continue
+            sender.send_text(ctx["dynamics_text"]({r.key for r in rules} if rules else None))
             continue
         if low in ALL_WORDS:
             sender.send_text(ctx["summary_text"](matched, intro=False))

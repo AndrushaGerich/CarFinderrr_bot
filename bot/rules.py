@@ -10,10 +10,10 @@ from . import config as C
 _NEG = re.compile(r"(?:\bне\b|\bнет\b|\bбез\b|\bни\b|\bникогда\b|\bnu\b|\bfără\b|\bfara\b|\bno\b|\bnever\b)"
                   r"[\s,.:;!-]*(?:\S+[\s,.:;!-]+){0,2}$", re.I)
 
-_RULES_BY_MODEL = {}
+_RULES_BY_MODEL = {}          # одна модель 999 может подходить под несколько правил (Corolla E150/E170…)
 for _r in C.RULES:
     for _m in _r.model_ids:
-        _RULES_BY_MODEL[_m] = _r
+        _RULES_BY_MODEL.setdefault(_m, []).append(_r)
 
 
 def mentions(pattern, text):
@@ -64,41 +64,56 @@ def normalize_mileage(ad):
 
 
 def match(ad):
-    rule = _RULES_BY_MODEL.get(ad.get("model_id"))
-    if rule is None:
+    """Проверяет объявление по всем правилам своей модели; подходит первое (порядок — по местам в списке)."""
+    rules = _RULES_BY_MODEL.get(ad.get("model_id"))
+    if not rules:
         return None, "модель не из списка"
+    first = None
+    for rule in rules:
+        trial = dict(ad)
+        reason = _match_rule(trial, rule)
+        if reason is None:
+            ad.clear()
+            ad.update(trial)              # пометки и уточнённые поля от подошедшего правила
+            return rule, None
+        first = first or (rule, reason)
+    return first
 
+
+def _match_rule(ad, rule):
     # базовые условия
     price = ad.get("price_eur")
     if price is None:
-        return rule, "нет цены"
+        return "нет цены"
+    if price < C.MIN_PRICE_EUR:
+        return f"цена-заглушка {price:.0f} €"
     if price > C.MAX_PRICE_EUR:
-        return rule, f"цена {price:.0f} €"
+        return f"цена {price:.0f} €"
     km = normalize_mileage(ad)
     if km is None:
         if not C.SEND_UNKNOWN_MILEAGE:
-            return rule, "не указан пробег"
+            return "не указан пробег"
         km = 0
         ad["mileage_unknown"] = True
     ad["mileage_km"] = km
     if km > C.MAX_MILEAGE_KM:
-        return rule, f"пробег {km} км"
+        return f"пробег {km} км"
     year = ad.get("year")
     if not year:
-        return rule, "не указан год"
+        return "не указан год"
 
     # коробка
     tr = ad.get("transmission_id")
     if tr == C.TR_MANUAL:
-        return rule, "механика"
+        return "механика"
     if tr not in rule.transmissions:
-        return rule, f"коробка «{ad.get('transmission')}»"
+        return f"коробка «{ad.get('transmission')}»"
 
     # ГБО
     if ad.get("fuel_id") in C.FUEL_GAS:
-        return rule, "ГБО (тип топлива)"
+        return "ГБО (тип топлива)"
     if mentions(C.GAS_RE, ad.get("text")):
-        return rule, "ГБО (в тексте)"
+        return "ГБО (в тексте)"
 
     # мотор: поле пустое — ищем в тексте; не нашли — присылаем с пометкой «уточнить объём»
     warnings = ad["warnings"] = []
@@ -128,19 +143,19 @@ def match(ad):
         ok = True
         break
     if not ok:
-        return rule, f"версия не из списка ({year}, {ad.get('fuel')}, {engine} л)"
+        return f"версия не из списка ({year}, {ad.get('fuel')}, {engine} л)"
     if engine is None:
         need = " или ".join(f"{e} л" for e in sorted(allowed)) if allowed else "по списку"
         warnings.append(f"Объём мотора не указан — уточнить: подходит только {need}")
 
     if rule.drive is not None and ad.get("drive_id") != rule.drive:
-        return rule, f"привод «{ad.get('drive')}»"
+        return f"привод «{ad.get('drive')}»"
     if rule.body is not None and ad.get("body_id") != rule.body:
-        return rule, f"кузов «{ad.get('body')}»"
+        return f"кузов «{ad.get('body')}»"
     if rule.reject_text and mentions(rule.reject_text, ad.get("text")):
-        return rule, "в тексте запрещённая версия (DSG/GDI/турбо/робот)"
+        return "в тексте запрещённая версия (DSG/GDI/турбо/робот)"
     if rule.six_speed_before and year < rule.six_speed_before:
         if not re.search(C.SIX_SPEED_RE, ad.get("text") or "", re.I):
             warnings.append("6-ступенчатый автомат в объявлении не указан — уточнить (4-ступенчатый не брать)")
 
-    return rule, None
+    return None

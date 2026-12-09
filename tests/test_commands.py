@@ -11,15 +11,25 @@ def keys(text):
 
 
 def test_brand_and_model():
-    assert keys("Toyota") == sorted(["auris_hybrid", "camry_hybrid", "corolla_e170", "avensis_t27", "chr"])
+    assert "auris_petrol" in keys("Toyota") and "yaris_hybrid" in keys("Toyota") and len(keys("Toyota")) == 10
     assert keys("тойота") == keys("Toyota")
-    assert keys("Auris") == ["auris_hybrid"]
+    assert keys("Auris") == ["auris_hybrid", "auris_petrol"]
     assert keys("фьюжн") == ["fusion_hybrid"]
     assert keys("Lexus CT") == ["ct200h"]
     assert keys("Mazda 3") == ["mazda3_bm"]
-    assert keys("Mazda") == sorted(["mazda3_bm", "cx3", "mazda6_gj", "cx5"])
+    assert keys("Mazda") == sorted(["mazda3_bm", "cx3", "mazda6_gj", "cx5", "mazda2_dj"])
     assert keys("солярис") == ["rio_solaris_accent"]
     assert keys("3") is None and keys("привет") is None
+    assert keys("Yaris") == ["yaris_hybrid", "yaris_petrol"]
+    assert keys("Corolla") == ["corolla_e150", "corolla_e170"]
+    assert "sonata_optima_hybrid" in keys("Kia") and "sonata_optima_hybrid" in keys("Hyundai")
+    assert "rio_solaris_accent" in keys("Hyundai")
+    assert keys("Lincoln") == ["mkz_hybrid"] and keys("Lexus IS") == ["is300h"]
+
+
+def test_every_rule_searchable():
+    from bot.commands import MODELS
+    assert {r.key for r in C.RULES} <= set(MODELS)
 
 
 def fake_ad(i, rule_key, price):

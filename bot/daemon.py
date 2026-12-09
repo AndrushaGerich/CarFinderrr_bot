@@ -17,9 +17,9 @@ import sys
 import time
 
 from . import evening
-from .commands import handle_commands
+from .commands import MAIN_KB, handle_commands
 from .main import check_once, make_ctx, make_sender, options
-from .market import MARKET_MAX_PRICE, Market
+from .market import MARKET_MAX_PRICE, Market, snapshot
 from .source_999 import fetch_ads
 from .state import DEFAULT_PATH, State
 
@@ -53,7 +53,8 @@ def run():
 
     try:
         sender.send_text("🖥 Бот запущен на сервере: новые объявления — каждые "
-                         f"{interval // 60} мин, ответы на сообщения — сразу. /help — что я умею.")
+                         f"{interval // 60} мин, ответы на сообщения — сразу. /help — что я умею.",
+                         reply_markup=MAIN_KB)
     except Exception:  # noqa: BLE001
         log.exception("Не удалось отправить сообщение о запуске — проверьте токен и chat_id")
 
@@ -65,7 +66,10 @@ def run():
             if time.time() - market_at >= market_every:
                 market_at = time.time()
                 try:
-                    market.update(fetch_ads(max_price=MARKET_MAX_PRICE, max_pages=60))
+                    pool = fetch_ads(max_price=MARKET_MAX_PRICE, max_pages=60)
+                    market.update(pool)
+                    state.add_snapshot(evening.today(), snapshot(pool))      # для динамики цен
+                    state.save()
                     log.info("Рынок обновлён: %s машин", market.size)
                 except Exception:  # noqa: BLE001
                     log.exception("Не удалось обновить рынок, оставляю прежнюю выборку")

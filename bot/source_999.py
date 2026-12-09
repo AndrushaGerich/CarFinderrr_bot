@@ -11,7 +11,7 @@ log = logging.getLogger(__name__)
 _FIELDS = " ".join(f"{name}: feature(id: {fid}) {{ value }}" for name, fid in C.F.items())
 SEARCH_QUERY = (
     "query SearchAds($input: Ads_SearchInput!) { searchAds(input: $input) { count ads { id title "
-    "priceHistory { count history { priceValue priceCurrency } } "
+    "posted(input: {}) priceHistory { count history { priceValue priceCurrency } } "
     + _FIELDS + " } } }"
 )
 STATE_QUERY = ("query AdState($input: AdvertInput!) { advert(input: $input) { id state "
@@ -160,7 +160,18 @@ def flatten(raw):
     prices = [p for p in prices if p]
     ad["price_start"] = prices[-1] if prices else None
     ad["price_changes"] = max(0, len(prices) - 1)
+    try:                                          # дата публикации (unix-время) → дни в продаже
+        ad["posted_ts"] = int(raw.get("posted") or 0) or None
+    except (TypeError, ValueError):
+        ad["posted_ts"] = None
     return ad
+
+
+def days_on_sale(ad, now=None):
+    ts = ad.get("posted_ts")
+    if not ts:
+        return None
+    return max(0, int(((now or time.time()) - ts) // 86400))
 
 
 def fetch_states(ids, limit=40):

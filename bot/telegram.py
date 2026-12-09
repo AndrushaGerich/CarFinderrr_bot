@@ -8,6 +8,7 @@ import requests
 
 from . import config as C
 from .market import market_line
+from .source_999 import days_on_sale
 
 log = logging.getLogger(__name__)
 API = "https://api.telegram.org/bot{token}/{method}"
@@ -16,6 +17,14 @@ CAPTION_LIMIT = 1024
 
 def fmt_int(n):
     return f"{int(round(n)):,}".replace(",", " ")
+
+
+def days_text(days):
+    if days == 0:
+        return "с сегодня"
+    n = days % 100
+    word = "дней" if 11 <= n <= 14 else {1: "день", 2: "дня", 3: "дня", 4: "дня"}.get(days % 10, "дней")
+    return f"{days} {word}"
 
 
 def fmt_phone(p):
@@ -56,7 +65,9 @@ def build_message(ad, rule, price_drop_from=None):
         km = f"{fmt_int(ad['mileage_km'])} км"
     if ad.get("mileage_note") and not ad.get("mileage_unknown"):
         km += f" <i>({e(ad['mileage_note'])})</i>"
-    lines.append(f"📅 {ad['year']} · 🛣 {km}")
+    days = days_on_sale(ad)
+    on_sale = f" · 🗓 в продаже {days_text(days)}" if days is not None else ""
+    lines.append(f"📅 {ad['year']} · 🛣 {km}{on_sale}")
 
     if ad.get("engine") is None:
         tech = ["<b>объём не указан</b>"]
