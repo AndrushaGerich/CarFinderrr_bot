@@ -213,3 +213,10 @@ def test_new_models():
     assert rule_of(ad("vitara", year=2017, engine=1.4, fuel=p, tr=C.TR_AUTO)) == "vitara"
     assert rule_of(ad("ceed", year=2015, engine=1.6, fuel=p, tr=C.TR_AUTO, text="мотор GDI")) is None
     assert rule_of(ad("soul", year=2016, engine=2.0, fuel=p, tr=C.TR_AUTO)) is None             # американский 2.0
+
+
+def test_hybrid_wrong_engine_passes_with_warning():
+    a = ad("auris", year=2014, engine=1.4)                      # продавец ошибся: у Auris Hybrid только 1.8
+    assert ok(a) and "только 1.8 л" in a["warnings"][0]
+    assert not ok(ad("auris", year=2014, engine=1.4, fuel=C.FUEL_PETROL))   # бензиновый 1.4 — нет
+    assert ok(ad("auris", year=2014, engine=1.8)) and not ad("auris")["text"]

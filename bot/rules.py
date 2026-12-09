@@ -7,6 +7,8 @@ import re
 
 from . import config as C
 
+HYBRID_FUELS = frozenset({C.FUEL_HYBRID, C.FUEL_PHEV, C.FUEL_MILD})
+
 _NEG = re.compile(r"(?:\bне\b|\bнет\b|\bбез\b|\bни\b|\bникогда\b|\bnu\b|\bfără\b|\bfara\b|\bno\b|\bnever\b)"
                   r"[\s,.:;!-]*(?:\S+[\s,.:;!-]+){0,2}$", re.I)
 
@@ -139,6 +141,13 @@ def _match_rule(ad, rule):
             ok = True
             continue
         if v.engines is not None and engine not in v.engines:
+            # у гибрида один-единственный мотор (Auris Hybrid — только 1.8): другой объём — ошибка продавца
+            if fuel in HYBRID_FUELS and v.fuels <= HYBRID_FUELS and len(v.engines) == 1:
+                right = next(iter(v.engines))
+                warnings.append(f"Объём указан {engine} л, а у этой гибридной версии мотор только {right} л — "
+                                "уточнить у продавца")
+                ok = True
+                break
             continue
         ok = True
         break
