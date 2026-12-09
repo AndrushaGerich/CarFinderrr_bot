@@ -73,7 +73,7 @@ def test_new_models_announced_once(tmp_path, capsys):
     m = [(YARIS, car(1, 7000, model=169, engine=1.5)), (AURIS, car(2, 8000))]
     announce_new_rules(ConsoleSender(), st, m)
     out = capsys.readouterr().out
-    assert "Список моделей обновлён" in out and "Toyota Yaris Hybrid / Prius C — 1" in out
+    assert "Список моделей обновлён" in out and "Toyota Yaris Hybrid — 1" in out
     assert st.known(m[0][1]) is not None and st.known(m[1][1]) is None   # Yaris отмечен, Auris — обычным порядком
     announce_new_rules(ConsoleSender(), st, m)
     assert capsys.readouterr().out == ""                                 # второй раз — тишина

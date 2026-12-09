@@ -98,10 +98,7 @@ RULES: tuple = (
          transmissions=HYBRID_TR,
          notes="Высоковольтная батарея (диагностика по блокам), помпа, клапан EGR, вентилятор "
                "охлаждения батареи. Лучше 2013+. Универсал Touring Sports самый практичный"),
-    Rule("prius_plus", 1, "Toyota Prius+ / Prius v", (19922, 21601), (V(2012, None, HX, [1.8]),),
-         transmissions=HYBRID_TR,
-         notes="Батарея (диагностика по блокам), помпа, EGR. Большой салон и багажник"),
-    Rule("yaris_hybrid", 1, "Toyota Yaris Hybrid / Prius C", (169, 21600), (V(2012, 2020, HX, [1.5]),),
+    Rule("yaris_hybrid", 1, "Toyota Yaris Hybrid", (169,), (V(2012, 2020, HX, [1.5]),),
          transmissions=HYBRID_TR,
          notes="Батарея, помпа. Маленькая городская машина, тесный задний ряд"),
     Rule("camry_hybrid", 1, "Toyota Camry Hybrid (XV50)", (104,), (V(2012, 2017, HX, [2.5]),),

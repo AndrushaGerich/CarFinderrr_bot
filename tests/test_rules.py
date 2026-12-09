@@ -206,6 +206,8 @@ def test_one_model_several_rules():
 def test_new_models():
     p = C.FUEL_PETROL
     assert rule_of(ad("prius", year=2015, engine=1.8)) is None                                  # Prius убран
+    assert rule_of(dict(ad("prius", year=2016, engine=1.8), model_id=19922)) is None           # Prius+ убран
+    assert rule_of(dict(ad("prius", year=2016, engine=1.5), model_id=21600)) is None           # Prius C убран
     assert rule_of(ad("fit", year=2016, engine=1.5, fuel=p)) == "jazz_fit"
     assert rule_of(ad("fit", year=2016, engine=1.5, fuel=C.FUEL_HYBRID)) is None               # Fit Hybrid (DCT)
     assert rule_of(ad("vitara", year=2017, engine=1.4, fuel=p, tr=C.TR_AUTO)) == "vitara"

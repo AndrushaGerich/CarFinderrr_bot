@@ -150,7 +150,7 @@ def track_favorites_and_gone(sender, state, ads, matched):
 
 
 # модели, добавленные 09.12.2026 — для первого запуска после обновления (раньше список не запоминался)
-ADDED_2026_12_09 = {"prius_plus", "yaris_hybrid", "mazda2_dj", "cmax_hybrid", "mkz_hybrid", "is300h",
+ADDED_2026_12_09 = {"yaris_hybrid", "mazda2_dj", "cmax_hybrid", "mkz_hybrid", "is300h",
                     "sonata_optima_hybrid", "auris_petrol", "corolla_e150", "jazz_fit", "vitara", "fabia",
                     "ceed", "cerato_forte", "soul", "creta", "yaris_petrol"}
 

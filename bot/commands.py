@@ -57,8 +57,7 @@ MODELS = {
     "octavia": ("Skoda", ["octavia", "октавия"]),
     "passat_us": ("Volkswagen", ["passat", "пассат"]),
     "cx5": ("Mazda", ["cx-5", "cx5", "сх5", "сх-5"]),
-    "prius_plus": ("Toyota", ["prius", "приус", "prius+", "prius-v"]),
-    "yaris_hybrid": ("Toyota", ["yaris", "ярис", "prius", "приус", "prius-c"]),
+    "yaris_hybrid": ("Toyota", ["yaris", "ярис"]),
     "yaris_petrol": ("Toyota", ["yaris", "ярис"]),
     "auris_petrol": ("Toyota", ["auris", "аурис"]),
     "corolla_e150": ("Toyota", ["corolla", "королла", "корола"]),
@@ -90,7 +89,7 @@ ALL_WORDS = {"все", "всё", "all", "список", "сводка"}
 MAIN_KB = {"keyboard": [[{"text": "💶 По цене"}, {"text": "🔥 Выгодные"}],
                         [{"text": "⭐ Избранное"}, {"text": "📊 Сводка"}, {"text": "📋 Итоги"}],
                         [{"text": "➡️ Ещё"}]],
-           "resize_keyboard": True, "is_persistent": True}
+           "resize_keyboard": True, "is_persistent": False}   # можно свернуть значком ⌨ в поле ввода
 PRICE_BANDS = [(0, 6000)] + [(lo, lo + 1000) for lo in range(6000, 11000, 1000)]
 LIST_CHUNK = 3500            # Telegram: до 4096 символов в сообщении
 

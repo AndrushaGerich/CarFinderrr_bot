@@ -11,7 +11,7 @@ def keys(text):
 
 
 def test_brand_and_model():
-    assert "auris_petrol" in keys("Toyota") and "yaris_hybrid" in keys("Toyota") and len(keys("Toyota")) == 10
+    assert "auris_petrol" in keys("Toyota") and "yaris_hybrid" in keys("Toyota") and len(keys("Toyota")) == 9
     assert keys("тойота") == keys("Toyota")
     assert keys("Auris") == ["auris_hybrid", "auris_petrol"]
     assert keys("фьюжн") == ["fusion_hybrid"]
